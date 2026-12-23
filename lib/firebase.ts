@@ -1,5 +1,11 @@
 import { initializeApp, getApps, type FirebaseApp, type FirebaseOptions } from "firebase/app";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from "firebase/firestore";
 import { getAnalytics, isSupported, type Analytics } from "firebase/analytics";
 
 const firebaseConfig: Record<string, string | undefined> = {
@@ -45,7 +51,23 @@ export function getFirebaseDb(): Firestore | null {
   if (!firebaseApp) return null;
 
   if (!db) {
-    db = getFirestore(firebaseApp);
+    if (typeof window === "undefined") {
+      db = getFirestore(firebaseApp);
+    } else {
+      // Keep a copy of every document in IndexedDB so the app can read stock and
+      // sales with no connection, and queue writes until the network returns.
+      // The multi-tab manager lets several open tabs/windows share that cache.
+      try {
+        db = initializeFirestore(firebaseApp, {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        });
+      } catch {
+        // Already initialised (e.g. hot reload) or IndexedDB unavailable.
+        db = getFirestore(firebaseApp);
+      }
+    }
   }
 
   return db;

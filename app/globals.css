@@ -1,115 +1,391 @@
 @import "tailwindcss";
 
+/* `dark:` utilities follow the in-app theme toggle, not just the OS setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ──────────────────────────────────────────────────────────────────────────
+   Brothers Pharmacy — "blister foil & Rx green"
+   Cool foil-silver ground, petrol ink, and the pharmacy-cross green as the
+   one accent. Amber and red are reserved for expiry and stock warnings.
+   ────────────────────────────────────────────────────────────────────────── */
+
+@theme {
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+}
+
 :root {
-  --color-ink: #0e194e;
-  --color-ink-soft: #3d5eb1;
-  --color-paper: #FBF7EF;
-  --color-paper-dim: #F1ECDF;
-  --color-mint: #D7E9DD;
-  --color-mint-deeper: #0e1434;
-  --color-amber: #C98A2C;
-  --color-amber-soft: #F3E1BE;
-  --color-red: #B84A3E;
-  --color-line: #D9D0BC;
-  --radius: 12px;
-  --shadow-lg: 0 10px 30px rgba(21,51,45,0.06);
+  color-scheme: light;
+
+  --bg: #e9eeec;          /* foil */
+  --surface: #ffffff;     /* sheet */
+  --surface-2: #f3f6f5;   /* inset fields, rows */
+  --ink: #0e2b2f;         /* petrol */
+  --ink-soft: #5a6e70;
+  --line: #d3dcda;
+
+  --rx: #0a8f5f;          /* pharmacy cross */
+  --rx-strong: #077049;
+  --rx-soft: #d6efe4;
+  --rx-ink: #05583a;
+  --on-accent: #ffffff;
+
+  --amber: #c77700;
+  --amber-soft: #fbebcf;
+  --amber-ink: #7a4a00;
+  --red: #c8362d;
+  --red-soft: #f8dedb;
+  --red-ink: #8e2119;
+
+  --rail: #0e2b2f;
+  --rail-ink: #cfe0dc;
+  --rail-soft: #7f9c98;
+  --rail-line: #1d4247;
+
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --shadow: 0 1px 0 rgb(14 43 47 / 0.04), 0 10px 28px -16px rgb(14 43 47 / 0.22);
+  --shadow-pop: 0 24px 60px -20px rgb(14 43 47 / 0.45);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0b1a1c;
+  --surface: #11272a;
+  --surface-2: #0e2124;
+  --ink: #e6efec;
+  --ink-soft: #93a9a6;
+  --line: #21403f;
+
+  --rx: #2bc48a;
+  --rx-strong: #4fd6a1;
+  --rx-soft: #133b30;
+  --rx-ink: #8ee6c2;
+  --on-accent: #04150f;
+
+  --amber: #e9a23b;
+  --amber-soft: #3a2a10;
+  --amber-ink: #f5c77a;
+  --red: #f0675c;
+  --red-soft: #3d1a17;
+  --red-ink: #f7a9a1;
+
+  --rail: #071315;
+  --rail-ink: #cfe0dc;
+  --rail-soft: #6f8b87;
+  --rail-line: #17302f;
+
+  --shadow: 0 1px 0 rgb(0 0 0 / 0.2), 0 12px 32px -18px rgb(0 0 0 / 0.7);
+  --shadow-pop: 0 24px 60px -20px rgb(0 0 0 / 0.8);
 }
 
 @layer base {
-  html, body, #__next { height: 100%; }
+  html,
   body {
-    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
-    background-color: var(--color-paper);
-    color: var(--color-ink);
+    min-height: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-variation-settings: "wdth" 100;
+    background-color: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    line-height: 1.45;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.3s var(--ease-out), color 0.3s var(--ease-out);
   }
-
-  /* named font helpers used in the app */
-  .font-space { font-family: 'Space Grotesk', Inter, system-ui, sans-serif; }
-  .font-mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; }
-
-  a { color: var(--color-mint-deeper); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-
-  /* Improve default form controls */
-  input, select, textarea, button {
+  input,
+  select,
+  textarea,
+  button {
     font: inherit;
   }
-}
-
-@layer components {
-  .card {
-    background: #fff;
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: .4rem;
-    padding: .18rem .5rem;
-    border-radius: 9999px;
-    font-weight: 600;
-    font-size: .75rem;
-  }
-
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: .5rem;
-    padding: .5rem 1rem;
-    border-radius: 9999px;
-    background: var(--color-mint-deeper);
-    color: #fff;
-    border: none;
+  button {
     cursor: pointer;
   }
-
-  .field {
-    display: block;
-    width: 100%;
-    padding: .6rem .75rem;
-    border-radius: 8px;
-    border: 1px solid var(--color-line);
-    background: var(--color-paper);
-    color: var(--color-ink);
+  button:disabled {
+    cursor: not-allowed;
   }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    background: transparent;
+  ::selection {
+    background: var(--rx-soft);
+    color: var(--rx-ink);
   }
-  thead th {
-    color: var(--color-ink-soft);
-    font-weight: 600;
-    font-size: .75rem;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-    padding: .75rem 1rem;
-    border-bottom: 1px solid var(--color-line);
+  :focus-visible {
+    outline: 2px solid var(--rx);
+    outline-offset: 2px;
   }
-  tbody td {
-    padding: .75rem 1rem;
-    border-bottom: 1px solid rgba(217,208,188,0.35);
+  /* Inline styles set the resting border; the focus state needs to win. */
+  input:focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--rx) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--rx) 22%, transparent);
+    transition: box-shadow 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
   }
-
-  /* subtle scrollbar */
-  .op-scroll::-webkit-scrollbar {
-    height: 8px;
-    width: 8px;
+  input::placeholder {
+    color: color-mix(in srgb, var(--ink-soft) 70%, transparent);
   }
-  .op-scroll::-webkit-scrollbar-thumb {
-    background: var(--color-line);
-    border-radius: 6px;
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    opacity: 0.6;
+  }
+  [data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1);
   }
 }
 
-/* small responsive helpers done*/
-@media (max-width: 768px) {
-  body { font-size: 14px; }
+/* ─── Type ─────────────────────────────────────────────────────────────── */
+
+/* Headings: semi-expanded, like the type printed on a medicine carton. */
+.font-space {
+  font-family: var(--font-sans);
+  font-variation-settings: "wdth" 112;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
+/* Figures and codes: condensed + tabular, the way batch numbers, prices and
+   expiry dates are stamped on blister strips. */
+.font-mono {
+  font-family: var(--font-sans);
+  font-variation-settings: "wdth" 82;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  font-variation-settings: "wdth" 88;
+}
+
+/* ─── Surfaces ─────────────────────────────────────────────────────────── */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+/* A strip of joined readings, like a row of blister pockets. */
+.strip {
+  display: grid;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.strip > * + * {
+  border-left: 1px solid var(--line);
+}
+@media (max-width: 639px) {
+  .strip.strip-wrap > * + * {
+    border-left: 0;
+  }
+  .strip.strip-wrap > *:nth-child(2n) {
+    border-left: 1px solid var(--line);
+  }
+  .strip.strip-wrap > *:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+.op-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.op-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.op-scroll::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 6px;
+}
+
+/* Table rows: quiet hover so the eye can follow a line across. */
+.rows tbody tr {
+  transition: background-color 0.15s var(--ease-out);
+}
+.rows tbody tr:hover {
+  background: color-mix(in srgb, var(--rx-soft) 45%, transparent);
+}
+
+/* ─── Interactive feedback ─────────────────────────────────────────────── */
+
+button,
+.press {
+  transition:
+    transform 0.16s var(--ease-out),
+    background-color 0.2s var(--ease-out),
+    color 0.2s var(--ease-out),
+    box-shadow 0.2s var(--ease-out),
+    opacity 0.2s var(--ease-out);
+}
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* ─── Navigation capsule ───────────────────────────────────────────────── */
+
+.nav-capsule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 44px;
+  border-radius: 9999px;
+  background: var(--rx);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--rx) 80%, transparent);
+  transition: transform 0.45s var(--ease-spring);
+  pointer-events: none;
+}
+
+.tabbar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 40;
+  padding: 8px 10px calc(8px + var(--safe-bottom));
+  background: color-mix(in srgb, var(--rail) 94%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--rail-line);
+}
+.tab-capsule {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 9999px;
+  background: var(--rx);
+  transition: transform 0.45s var(--ease-spring);
+  pointer-events: none;
+}
+
+/* ─── Motion ───────────────────────────────────────────────────────────── */
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes cross-in {
+  from {
+    transform: rotate(-90deg) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.anim-view {
+  animation: view-in 0.42s var(--ease-out) both;
+}
+.anim-backdrop {
+  animation: fade-in 0.2s var(--ease-out) both;
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.anim-modal {
+  animation: modal-in 0.32s var(--ease-out) both;
+  box-shadow: var(--shadow-pop);
+}
+.anim-row {
+  animation: row-in 0.3s var(--ease-out) both;
+}
+.anim-banner {
+  animation: banner-in 0.3s var(--ease-out) both;
+}
+.anim-cross {
+  animation: cross-in 0.7s var(--ease-spring) both;
+}
+.pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+/* The dashboard's one orchestrated entrance: strips settle in sequence. */
+.stagger > * {
+  animation: view-in 0.5s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Strips that stack into rows on phones. */
+@media (max-width: 639px) {
+  .strip.strip-stack > * + * {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }

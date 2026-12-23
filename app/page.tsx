@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 import {
   LayoutDashboard,
   Package,
@@ -16,8 +22,12 @@ import {
   CalendarClock,
   Sun,
   Moon,
-  Menu,
   X,
+  WifiOff,
+  Cloud,
+  CloudUpload,
+  MonitorDown,
+  Share,
   Database,
   RefreshCw,
   Loader2,
@@ -30,7 +40,7 @@ import {
   Camera,
   ScanLine,
   Barcode,
-  CheckCircle2,
+  Printer,
 } from "lucide-react";
 import {
   CameraScannerModal,
@@ -63,6 +73,7 @@ import {
   clearSales,
 } from "@/lib/medicineService";
 import { isFirebaseConfigured } from "@/lib/firebase";
+import { useInstallPrompt, useOnline, usePendingWrites } from "@/components/pwa";
 import type {
   CartItem,
   Medicine,
@@ -75,19 +86,29 @@ import type {
 // ---------------------------------------------------------------------------
 // Design tokens
 // ---------------------------------------------------------------------------
+// Every colour resolves to a CSS variable defined in globals.css, so light and
+// dark themes swap in one place.
 const palette = {
-  ink: "#15332D",
-  inkSoft: "#3E5850",
-  paper: "#FBF7EF",
-  paperDim: "#F1ECDF",
-  mint: "#D7E9DD",
-  mintDeep: "#1F6F5C",
-  mintDeeper: "#154F41",
-  amber: "#C98A2C",
-  amberSoft: "#F3E1BE",
-  red: "#B84A3E",
-  redSoft: "#F1D9D3",
-  line: "#D9D0BC",
+  ink: "var(--ink)",
+  inkSoft: "var(--ink-soft)",
+  paper: "var(--bg)",
+  paperDim: "var(--surface-2)",
+  mint: "var(--rx-soft)",
+  mintDeep: "var(--rx)",
+  mintDeeper: "var(--rx-ink)",
+  amber: "var(--amber)",
+  amberSoft: "var(--amber-soft)",
+  red: "var(--red)",
+  redSoft: "var(--red-soft)",
+  line: "var(--line)",
+};
+
+const theme = {
+  bg: "var(--surface-2)",
+  card: "var(--surface)",
+  ink: "var(--ink)",
+  inkSoft: "var(--ink-soft)",
+  line: "var(--line)",
 };
 
 const CATEGORIES = [
@@ -198,8 +219,8 @@ function Pill({
 }) {
   const tones: Record<Tone, { bg: string; fg: string }> = {
     mint: { bg: palette.mint, fg: palette.mintDeeper },
-    amber: { bg: palette.amberSoft, fg: "#8A5D1B" },
-    red: { bg: palette.redSoft, fg: "#8C332A" },
+    amber: { bg: palette.amberSoft, fg: "var(--amber-ink)" },
+    red: { bg: palette.redSoft, fg: "var(--red-ink)" },
     ink: { bg: palette.paperDim, fg: palette.ink },
   };
   const t = tones[tone];
@@ -216,80 +237,187 @@ function Pill({
 function LabelCard({
   children,
   className = "",
+  style,
 }: {
   children: React.ReactNode;
   className?: string;
+  style?: React.CSSProperties;
 }) {
   return (
-    <div
-      className={`relative rounded-lg p-5 ${className}`}
-      style={{
-        backgroundColor: "#fff",
-        border: `1px solid ${palette.line}`,
-        boxShadow: "0 1px 2px rgba(21,51,45,0.06)",
-      }}
-    >
-      <div
-        className="absolute left-0 right-0 top-0 h-0"
-        style={{
-          borderTop: `2px dashed ${palette.line}`,
-          transform: "translateY(-1px)",
-        }}
-      />
+    <div className={`card relative p-5 ${className}`} style={style}>
       {children}
     </div>
   );
 }
 
-function StatCard({
+// ─── Number formatting ──────────────────────────────────────────────────────
+
+const formatInt = (n: number) => Math.round(n).toLocaleString("en-US");
+const formatRs = (n: number) =>
+  `Rs ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatSignedRs = (n: number) => `${n >= 0 ? "+" : "−"}${formatRs(Math.abs(n))}`;
+
+/** Animates a figure from its previous value to the new one. Writes straight
+ *  to the DOM so a running count doesn't re-render the whole dashboard. */
+function CountUp({ value, format }: { value: number; format: (n: number) => string }) {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  const shown = React.useRef(0);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const from = shown.current;
+    const to = value;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || from === to) {
+      shown.current = to;
+      el.textContent = format(to);
+      return;
+    }
+    const start = performance.now();
+    const duration = 900;
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min((t - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - p, 3);
+      shown.current = from + (to - from) * eased;
+      el.textContent = format(shown.current);
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, format]);
+
+  // Rendered once as 0; the effect takes over the text from there, and React
+  // leaves it alone because this rendered string never changes.
+  return <span ref={ref}>{format(0)}</span>;
+}
+
+/** One reading inside a `.strip`. */
+function StatCell({
   icon: Icon,
   label,
   value,
-  tone = "mint",
+  tone = "ink",
+  format = formatInt,
 }: {
   icon: React.ComponentType<{ size?: number }>;
   label: string;
-  value: React.ReactNode;
+  value: number;
   tone?: Tone;
+  format?: (n: number) => string;
 }) {
-  const tones: Record<Tone, { bg: string; fg: string }> = {
-    mint: { bg: palette.mint, fg: palette.mintDeeper },
-    amber: { bg: palette.amberSoft, fg: "#8A5D1B" },
-    red: { bg: palette.redSoft, fg: "#8C332A" },
-    ink: { bg: palette.paperDim, fg: palette.ink },
-  };
-  const t = tones[tone];
+  const color =
+    tone === "amber"
+      ? "var(--amber)"
+      : tone === "red"
+        ? "var(--red)"
+        : tone === "mint"
+          ? "var(--rx)"
+          : "var(--ink)";
   return (
-    <LabelCard className="flex items-center gap-4">
+    <div className="p-4 sm:p-5 min-w-0">
       <div
-        className="flex items-center justify-center rounded-full flex-shrink-0"
-        style={{ width: 44, height: 44, backgroundColor: t.bg, color: t.fg }}
+        className="flex items-center gap-2 text-xs font-medium"
+        style={{ color: "var(--ink-soft)" }}
       >
-        <Icon size={20} />
+        <Icon size={14} />
+        <span className="truncate">{label}</span>
       </div>
-      <div>
-        <div
-          className="text-xs font-mono tracking-wide uppercase"
-          style={{ color: palette.inkSoft }}
-        >
-          {label}
-        </div>
-        <div
-          className="text-2xl font-bold font-space"
-          style={{ color: palette.ink }}
-        >
-          {value}
-        </div>
+      <div
+        className="mt-2.5 font-space num text-[26px] sm:text-[30px] leading-none truncate"
+        style={{ color }}
+      >
+        <CountUp value={value} format={format} />
       </div>
-    </LabelCard>
+    </div>
+  );
+}
+
+// ─── Theme ──────────────────────────────────────────────────────────────────
+
+function subscribeTheme(cb: () => void) {
+  const observer = new MutationObserver(cb);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
+function useDarkTheme(): [boolean, () => void] {
+  const dark = useSyncExternalStore(
+    subscribeTheme,
+    () => document.documentElement.dataset.theme === "dark",
+    () => false,
+  );
+  const toggle = useCallback(() => {
+    const root = document.documentElement;
+    const next = root.dataset.theme !== "dark";
+    if (next) root.dataset.theme = "dark";
+    else delete root.dataset.theme;
+    try {
+      localStorage.setItem("brx-theme", next ? "dark" : "light");
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  return [dark, toggle];
+}
+
+/** Connection state as one short, honest line for the header. */
+function SyncChip({ online, pending }: { online: boolean; pending: number }) {
+  const state = !online ? "offline" : pending > 0 ? "syncing" : "synced";
+  const label =
+    state === "offline"
+      ? pending > 0
+        ? `Offline · ${pending} to sync`
+        : "Offline"
+      : state === "syncing"
+        ? `Syncing ${pending}`
+        : "Synced";
+  const dot =
+    state === "offline" ? "var(--amber)" : state === "syncing" ? "var(--rx)" : "var(--rx)";
+  return (
+    <span
+      key={state}
+      role="status"
+      className="anim-banner inline-flex items-center gap-2 h-9 px-3 rounded-full text-xs font-semibold whitespace-nowrap"
+      style={{
+        backgroundColor: state === "offline" ? "var(--amber-soft)" : "var(--surface)",
+        color: state === "offline" ? "var(--amber-ink)" : "var(--ink-soft)",
+        border: `1px solid ${state === "offline" ? "transparent" : "var(--line)"}`,
+      }}
+      title={
+        state === "synced"
+          ? "All changes are saved to the cloud"
+          : "Changes are saved on this device and upload automatically"
+      }
+    >
+      <span
+        className={`inline-block w-2 h-2 rounded-full ${state === "synced" ? "" : "pulse-dot"}`}
+        style={{ backgroundColor: dot }}
+      />
+      {state === "offline" ? (
+        <WifiOff size={13} className="sm:hidden" />
+      ) : state === "syncing" ? (
+        <CloudUpload size={13} className="sm:hidden" />
+      ) : (
+        <Cloud size={13} className="sm:hidden" />
+      )}
+      <span className="hidden sm:inline">{label}</span>
+    </span>
   );
 }
 
 export default function OkPharmacyApp(): React.ReactElement {
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [page, setPage] = useState<Page>("dashboard");
-  const [dark, setDark] = useState<boolean>(false);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [dark, toggleDark] = useDarkTheme();
+  const online = useOnline();
+  const pendingWrites = usePendingWrites();
+  const { canInstall, showIOSHint, install } = useInstallPrompt();
+  const [iosHintDismissed, setIosHintDismissed] = useState<boolean>(false);
   const [search, setSearch] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
@@ -411,22 +539,6 @@ export default function OkPharmacyApp(): React.ReactElement {
       isSubscribed = false;
     };
   }, [fetchMedicines, fetchSales, isFirebaseConfigured]);
-
-  const theme = dark
-    ? {
-        bg: "#0F1E1A",
-        card: "#16302A",
-        ink: "#F1ECDF",
-        inkSoft: "#B9C9C1",
-        line: "#274A40",
-      }
-    : {
-        bg: palette.paper,
-        card: "#fff",
-        ink: palette.ink,
-        inkSoft: palette.inkSoft,
-        line: palette.line,
-      };
 
   const stats = useMemo(() => {
     const total = medicines.length;
@@ -933,13 +1045,28 @@ export default function OkPharmacyApp(): React.ReactElement {
   const navItems: {
     key: Page;
     label: string;
+    short: string;
     icon: React.ComponentType<{ size?: number }>;
   }[] = [
-    { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { key: "inventory", label: "Inventory", icon: Package },
-    { key: "add", label: "Add Medicine", icon: PlusCircle },
-    { key: "dailySell", label: "Daily Sell", icon: ShoppingCart },
+    { key: "dashboard", label: "Dashboard", short: "Overview", icon: LayoutDashboard },
+    { key: "inventory", label: "Inventory", short: "Stock", icon: Package },
+    { key: "add", label: "Add Medicine", short: "Add", icon: PlusCircle },
+    { key: "dailySell", label: "Daily Sell", short: "Sell", icon: ShoppingCart },
   ];
+  const activeNavIndex = Math.max(
+    navItems.findIndex((n) => n.key === page),
+    0,
+  );
+
+  function goTo(key: Page) {
+    setPage(key);
+    if (key === "add") {
+      setDraft(emptyDraft());
+      setFormError("");
+      setSuccessMessage("");
+    }
+    window.scrollTo({ top: 0 });
+  }
 
   // ─── Cart Handlers ─────────────────────────────────────────────
 
@@ -1260,143 +1387,197 @@ export default function OkPharmacyApp(): React.ReactElement {
     }
   }
 
+  const pageTitle =
+    page === "dashboard"
+      ? "Dashboard"
+      : page === "inventory"
+        ? "Inventory"
+        : page === "add"
+          ? draft.id
+            ? "Edit medicine"
+            : "Add medicine"
+          : "Daily sell";
+  const pageSubtitle =
+    page === "dashboard"
+      ? "Stock health at a glance"
+      : page === "inventory"
+        ? `${filteredMedicines.length} of ${medicines.length} items`
+        : page === "add"
+          ? "Saved straight to your inventory"
+          : `Today: ${formatRs(todaySalesAmount)} from ${todaySalesCount} ${todaySalesCount === 1 ? "sale" : "sales"}`;
+
   return (
-    <div
-      style={{
-        backgroundColor: theme.bg,
-        color: theme.ink,
-        minHeight: "100vh",
-        transition: "background-color .2s",
-      }}
-    >
+    <div className="min-h-screen">
       <div className="flex min-h-screen">
-        {/* Sidebar */}
+        {/* Sidebar (tablet & desktop) */}
         <aside
-          className={`fixed md:static z-20 top-0 left-0 h-full md:h-auto w-64 flex-shrink-0 flex flex-col transition-transform duration-200 ${sidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}
-          style={{
-            backgroundColor: dark ? "#102019" : palette.ink,
-            color: palette.paper,
-          }}
+          className="hidden md:flex sticky top-0 h-screen w-64 flex-shrink-0 flex-col"
+          style={{ backgroundColor: "var(--rail)", color: "var(--rail-ink)" }}
         >
-          <div className="flex items-center gap-3 px-5 py-6">
+          <div className="flex items-center gap-3 px-5 pt-6 pb-8">
             <div
-              className="flex items-center justify-center rounded-full"
-              style={{
-                width: 38,
-                height: 38,
-                backgroundColor: palette.mintDeep,
-              }}
+              className="anim-cross flex items-center justify-center rounded-xl flex-shrink-0"
+              style={{ width: 40, height: 40, backgroundColor: "var(--rx)" }}
             >
-              <Cross size={18} color={palette.paper} />
+              <Cross size={20} color="#fff" strokeWidth={2.6} />
             </div>
-            <div>
-              <div className="font-bold leading-tight font-space">
+            <div className="min-w-0">
+              <div className="font-space leading-tight text-[15px] text-white">
                 Brothers Pharmacy
               </div>
-              <div className="text-xs" style={{ color: "#9FB6AC" }}>
-                Inventory System
+              <div className="text-xs" style={{ color: "var(--rail-soft)" }}>
+                Inventory &amp; sales
               </div>
             </div>
-            <button
-              className="ml-auto md:hidden"
-              onClick={() => setSidebarOpen(false)}
-            >
-              <X size={20} color={palette.paper} />
-            </button>
           </div>
 
-          <nav className="flex-1 px-3 mt-2 space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = page === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => {
-                    setPage(item.key);
-                    setSidebarOpen(false);
-                    if (item.key === "add") {
-                      setDraft(emptyDraft());
-                      setFormError("");
-                      setSuccessMessage("");
-                    }
-                  }}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? palette.mintDeep : "transparent",
-                    color: active ? "#fff" : "#C9D8CF",
-                  }}
-                >
-                  <Icon size={17} />
-                  {item.label}
-                </button>
-              );
-            })}
+          <nav className="flex-1 px-3" aria-label="Main">
+            <div className="relative space-y-1">
+              <span
+                className="nav-capsule"
+                style={{ transform: `translateY(${activeNavIndex * 48}px)` }}
+                aria-hidden
+              />
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={() => goTo(item.key)}
+                    aria-current={active ? "page" : undefined}
+                    className={`relative z-[1] w-full h-11 flex items-center gap-3 px-4 rounded-full text-sm font-semibold ${active ? "" : "hover:bg-white/5"}`}
+                    style={{ color: active ? "var(--on-accent)" : "var(--rail-ink)" }}
+                  >
+                    <Icon size={18} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
 
-          <div className="px-5 py-5 text-xs" style={{ color: "#7E9A8E" }}>
-            Brothers Pharmacy by Shezi Digital Med &copy; 2025
-            <br /> All rights reserved.
+          <div className="px-4 pb-5 space-y-3">
+            {canInstall && (
+              <button
+                onClick={install}
+                className="w-full flex items-center gap-3 px-4 h-11 rounded-full text-sm font-semibold hover:bg-white/10"
+                style={{ border: "1px solid var(--rail-line)", color: "#fff" }}
+              >
+                <MonitorDown size={17} />
+                Install app
+              </button>
+            )}
+            <div className="px-1 text-xs leading-relaxed" style={{ color: "var(--rail-soft)" }}>
+              Brothers Pharmacy by Shezi Digital Med &copy; 2025
+            </div>
           </div>
         </aside>
-
-        {sidebarOpen && (
-          <div
-            className="fixed inset-0 bg-black/40 z-10 md:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
 
         {/* Main Column */}
         <div className="flex-1 min-w-0">
           <header
-            className="flex items-center gap-3 px-5 py-4 sticky top-0 z-10"
+            className="sticky top-0 z-30 flex items-center gap-3 px-4 sm:px-6 py-3"
             style={{
-              backgroundColor: theme.bg,
+              backgroundColor: "color-mix(in srgb, var(--bg) 82%, transparent)",
+              backdropFilter: "blur(14px)",
+              WebkitBackdropFilter: "blur(14px)",
               borderBottom: `1px solid ${theme.line}`,
+              paddingTop: "max(0.75rem, env(safe-area-inset-top))",
             }}
           >
-            <button className="md:hidden" onClick={() => setSidebarOpen(true)}>
-              <Menu size={22} />
-            </button>
-            <div>
-              <h1 className="text-lg font-bold font-space">
-                {page === "dashboard" && "Dashboard"}
-                {page === "inventory" && "Inventory"}
-                {page === "add" &&
-                  (draft.id ? "Edit Medicine" : "Add Medicine")}
-                {page === "dailySell" && "Daily Sell"}
+            <div
+              className="md:hidden anim-cross flex items-center justify-center rounded-lg flex-shrink-0"
+              style={{ width: 34, height: 34, backgroundColor: "var(--rx)" }}
+              aria-hidden
+            >
+              <Cross size={17} color="#fff" strokeWidth={2.6} />
+            </div>
+            <div className="min-w-0">
+              <h1 key={pageTitle} className="anim-banner text-lg sm:text-xl font-space leading-tight truncate">
+                {pageTitle}
               </h1>
-              <p className="text-xs" style={{ color: theme.inkSoft }}>
-                {page === "dashboard" && "Stock health at a glance"}
-                {page === "inventory" &&
-                  `${filteredMedicines.length} of ${medicines.length} items`}
-                {page === "add" && "Stored directly to your inventory"}
-{page === "dailySell" &&
-                  `Today's sales: Rs${todaySalesAmount.toFixed(2)} (${todaySalesCount} transactions)`}
+              <p className="text-xs truncate" style={{ color: theme.inkSoft }}>
+                {pageSubtitle}
               </p>
             </div>
-            <button
-              onClick={() => setDark((d) => !d)}
-              className="ml-auto flex items-center justify-center rounded-full"
-              style={{
-                width: 36,
-                height: 36,
-                backgroundColor: theme.card,
-                border: `1px solid ${theme.line}`,
-              }}
-              aria-label="Toggle dark mode"
-            >
-              {dark ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
+            <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+              {isFirebaseConfigured && <SyncChip online={online} pending={pendingWrites} />}
+              {canInstall && (
+                <button
+                  onClick={install}
+                  className="md:hidden flex items-center justify-center rounded-full"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    backgroundColor: "var(--rx)",
+                    color: "var(--on-accent)",
+                  }}
+                  aria-label="Install app"
+                  title="Install app"
+                >
+                  <MonitorDown size={16} />
+                </button>
+              )}
+              <button
+                onClick={toggleDark}
+                className="flex items-center justify-center rounded-full"
+                style={{
+                  width: 36,
+                  height: 36,
+                  backgroundColor: theme.card,
+                  border: `1px solid ${theme.line}`,
+                }}
+                aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+                title={dark ? "Light theme" : "Dark theme"}
+              >
+                <span key={dark ? "sun" : "moon"} className="anim-cross inline-flex">
+                  {dark ? <Sun size={16} /> : <Moon size={16} />}
+                </span>
+              </button>
+            </div>
           </header>
 
-          <main className="p-5 space-y-6">
+          <main className="px-4 sm:px-6 py-5 space-y-6 pb-32 md:pb-10 max-w-[1440px]">
+            {/* Offline notice */}
+            {isFirebaseConfigured && !online && (
+              <div
+                className="anim-banner rounded-2xl px-4 py-3 text-sm flex items-start gap-3"
+                style={{ backgroundColor: "var(--amber-soft)", color: "var(--amber-ink)" }}
+              >
+                <WifiOff size={18} className="flex-shrink-0 mt-0.5" />
+                <span>
+                  <strong>You&apos;re offline.</strong> Keep selling and updating stock: changes
+                  are saved on this device and upload automatically when the connection is back.
+                </span>
+              </div>
+            )}
+
+            {/* iPhone / iPad install hint */}
+            {showIOSHint && !iosHintDismissed && (
+              <div
+                className="anim-banner md:hidden rounded-2xl px-4 py-3 text-sm flex items-start gap-3"
+                style={{ backgroundColor: "var(--rx-soft)", color: "var(--rx-ink)" }}
+              >
+                <Share size={18} className="flex-shrink-0 mt-0.5" />
+                <span className="flex-1">
+                  Install this app: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.
+                </span>
+                <button
+                  onClick={() => setIosHintDismissed(true)}
+                  className="p-1 -m-1 rounded-full"
+                  aria-label="Dismiss"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+
             {/* Firebase Not Configured Banner */}
             {!isFirebaseConfigured && (
               <div
                 className="rounded-lg px-4 py-3 text-sm flex items-center gap-3"
-                style={{ backgroundColor: palette.amberSoft, color: "#8A5D1B" }}
+                style={{ backgroundColor: palette.amberSoft, color: "var(--amber-ink)" }}
               >
                 <Database size={18} />
                 <span>
@@ -1421,7 +1602,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     className="text-sm font-medium"
                     style={{ color: theme.inkSoft }}
                   >
-                    Loading inventory from Firestore...
+                    {online ? "Loading inventory…" : "Loading inventory saved on this device…"}
                   </p>
                 </div>
               </div>
@@ -1431,14 +1612,14 @@ export default function OkPharmacyApp(): React.ReactElement {
             {error && !loading && (
               <div
                 className="rounded-lg px-4 py-3 text-sm flex items-center gap-3"
-                style={{ backgroundColor: palette.redSoft, color: "#8C332A" }}
+                style={{ backgroundColor: palette.redSoft, color: "var(--red-ink)" }}
               >
                 <CircleAlert size={18} />
                 <span>{error}</span>
                 <button
                   onClick={fetchMedicines}
                   className="ml-auto flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold"
-                  style={{ backgroundColor: "#fff", color: palette.ink }}
+                  style={{ backgroundColor: "var(--surface)", color: palette.ink }}
                 >
                   <RefreshCw size={12} />
                   Retry
@@ -1448,85 +1629,58 @@ export default function OkPharmacyApp(): React.ReactElement {
 
             {/* Dashboard View */}
             {page === "dashboard" && !loading && (
-              <>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                  <StatCard
-                    icon={Boxes}
-                    label="Total Medicines"
-                    value={stats.total}
-                    tone="mint"
-                  />
-                  <StatCard
+              <div className="stagger space-y-4">
+                <section
+                  aria-label="Stock health"
+                  className="strip strip-wrap grid-cols-2 lg:grid-cols-4"
+                  style={{ "--i": 0 } as React.CSSProperties}
+                >
+                  <StatCell icon={Boxes} label="Medicines" value={stats.total} />
+                  <StatCell
                     icon={AlertTriangle}
-                    label="Low Stock"
+                    label={`Low stock (${LOW_STOCK_THRESHOLD} or fewer)`}
                     value={stats.low}
-                    tone="amber"
+                    tone={stats.low > 0 ? "amber" : "ink"}
                   />
-                  <StatCard
+                  <StatCell
                     icon={CircleAlert}
                     label="Expired"
                     value={stats.expired}
-                    tone="red"
+                    tone={stats.expired > 0 ? "red" : "ink"}
                   />
-                  <StatCard
-                    icon={Package}
-                    label="Categories"
-                    value={stats.categories}
-                    tone="ink"
-                  />
-                </div>
+                  <StatCell icon={Package} label="Categories" value={stats.categories} />
+                </section>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
-                  <StatCard
-                    icon={Receipt}
-                    label="Total Sale"
-                    value={<span>Rs{profitLoss.revenue.toFixed(2)}</span>}
-                    tone="mint"
-                  />
-                  <StatCard
-                    icon={ShoppingCart}
-                    label="Total Buying"
-                    value={<span>Rs{profitLoss.cost.toFixed(2)}</span>}
-                    tone="ink"
-                  />
-                  <StatCard
-                    icon={TrendingUp}
-                    label="Total Profit / Loss"
-                    value={
-                      <span
-                        style={{
-                          color:
-                            profitLoss.profit >= 0
-                              ? palette.mintDeep
-                              : palette.red,
-                        }}
-                      >
-                        {profitLoss.profit >= 0 ? "+" : ""}Rs
-                        {profitLoss.profit.toFixed(2)}
-                      </span>
-                    }
-                    tone={profitLoss.profit >= 0 ? "mint" : "red"}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
-                  <StatCard
-                    icon={ShoppingCart}
-                    label="Total Stock Buying Price"
-                    value={<span>Rs{stats.buyingValue.toFixed(2)}</span>}
-                    tone="ink"
-                  />
-                  <StatCard
-                    icon={Receipt}
-                    label="Total Stock Selling Price"
-                    value={<span>Rs{stats.sellingValue.toFixed(2)}</span>}
-                    tone="mint"
-                  />
+                <div
+                  className="grid 2xl:grid-cols-5 gap-4"
+                  style={{ "--i": 1 } as React.CSSProperties}
+                >
+                  <section
+                    aria-label="Sales"
+                    className="strip strip-stack sm:grid-cols-3 2xl:col-span-3"
+                  >
+                    <StatCell icon={Receipt} label="Total sales" value={profitLoss.revenue} format={formatRs} />
+                    <StatCell icon={ShoppingCart} label="Cost of goods sold" value={profitLoss.cost} format={formatRs} />
+                    <StatCell
+                      icon={TrendingUp}
+                      label={profitLoss.profit >= 0 ? "Profit" : "Loss"}
+                      value={profitLoss.profit}
+                      format={formatSignedRs}
+                      tone={profitLoss.profit >= 0 ? "mint" : "red"}
+                    />
+                  </section>
+                  <section
+                    aria-label="Stock value"
+                    className="strip strip-stack sm:grid-cols-2 2xl:col-span-2"
+                  >
+                    <StatCell icon={ShoppingCart} label="Stock at buying price" value={stats.buyingValue} format={formatRs} />
+                    <StatCell icon={Receipt} label="Stock at selling price" value={stats.sellingValue} format={formatRs} />
+                  </section>
                 </div>
 
                 {medicines.length > 0 && (
                   <>
-                    <div className="grid lg:grid-cols-3 gap-4">
+                    <div className="grid lg:grid-cols-3 gap-4" style={{ "--i": 2 } as React.CSSProperties}>
                       <LabelCard className="lg:col-span-2">
                         <div className="flex items-center gap-2 mb-3">
                           <TrendingUp
@@ -1534,7 +1688,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                             style={{ color: palette.mintDeep }}
                           />
                           <h2 className="font-semibold font-space">
-                            Stock by Category
+                            Stock by category
                           </h2>
                         </div>
                         <div style={{ width: "100%", height: 260 }}>
@@ -1552,7 +1706,14 @@ export default function OkPharmacyApp(): React.ReactElement {
                                 tick={{ fontSize: 12, fill: theme.inkSoft }}
                               />
                               <Tooltip
-                                contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                                contentStyle={{
+                                  fontSize: 12,
+                                  borderRadius: 10,
+                                  background: "var(--surface)",
+                                  border: "1px solid var(--line)",
+                                  color: "var(--ink)",
+                                }}
+                                cursor={{ fill: "var(--rx-soft)", opacity: 0.6 }}
                               />
                               <Bar
                                 dataKey="quantity"
@@ -1571,7 +1732,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                             style={{ color: palette.amber }}
                           />
                           <h2 className="font-semibold font-space">
-                            Expiry Status
+                            Expiry status
                           </h2>
                         </div>
                         <div style={{ width: "100%", height: 220 }}>
@@ -1591,7 +1752,14 @@ export default function OkPharmacyApp(): React.ReactElement {
                               </Pie>
                               <Legend wrapperStyle={{ fontSize: 11 }} />
                               <Tooltip
-                                contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                                contentStyle={{
+                                  fontSize: 12,
+                                  borderRadius: 10,
+                                  background: "var(--surface)",
+                                  border: "1px solid var(--line)",
+                                  color: "var(--ink)",
+                                }}
+                                cursor={{ fill: "var(--rx-soft)", opacity: 0.6 }}
                               />
                             </PieChart>
                           </ResponsiveContainer>
@@ -1599,10 +1767,10 @@ export default function OkPharmacyApp(): React.ReactElement {
                       </LabelCard>
                     </div>
 
-<div className="grid lg:grid-cols-2 gap-4">
+<div className="grid lg:grid-cols-2 gap-4" style={{ "--i": 3 } as React.CSSProperties}>
                       <LabelCard>
                         <h2 className="font-semibold mb-3 font-space">
-                          Recent Medicines
+                          Recent medicines
                         </h2>
                         <div className="space-y-2 max-h-80 overflow-y-auto op-scroll pr-1">
                           {recentMedicines.map((m) => (
@@ -1630,7 +1798,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                       <LabelCard>
                         <h2 className="font-semibold mb-3 font-space">
-                          Low Stock Medicines
+                          Low stock
                         </h2>
                         {lowStockList.length === 0 ? (
                           <p
@@ -1658,14 +1826,14 @@ export default function OkPharmacyApp(): React.ReactElement {
                       </LabelCard>
                     </div>
 
-                    <LabelCard>
+                    <LabelCard style={{ "--i": 4 } as React.CSSProperties}>
                       <div className="flex items-center gap-2 mb-3">
                         <CalendarClock
                           size={16}
                           style={{ color: palette.red }}
                         />
                         <h2 className="font-semibold font-space">
-                          Expiring / Expired Medicines
+                          Expiring and expired
                         </h2>
                       </div>
                       {expiringMedicines.length === 0 ? (
@@ -1729,19 +1897,19 @@ export default function OkPharmacyApp(): React.ReactElement {
                       className="mt-3 px-4 py-2 rounded-full text-sm font-semibold"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                     >
                       Add your first medicine
                     </button>
                   </div>
                 )}
-              </>
+              </div>
             )}
 
             {/* Inventory Table */}
             {page === "inventory" && !loading && (
-              <LabelCard>
+              <LabelCard className="anim-view">
                 <div className="flex flex-col sm:flex-row gap-3 mb-4">
                   <div
                     className="flex items-center gap-2 flex-1 px-3 py-2 rounded-full"
@@ -1790,37 +1958,37 @@ export default function OkPharmacyApp(): React.ReactElement {
 
 <div className="overflow-x-auto op-scroll">
                   <div style={{ maxHeight: 560, overflowY: "auto" }}>
-                  <table className="w-full text-sm">
+                  <table className="rows w-full text-sm">
                     <thead>
                       <tr
                         className="text-left sticky top-0 z-10"
                         style={{
                           color: theme.inkSoft,
-                          backgroundColor: dark ? theme.card : "#fff",
+                          backgroundColor: theme.card,
                         }}
                       >
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Medicine
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Category
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Qty
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Buy Price
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Buy Disc
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Price
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Expiry
                         </th>
-                        <th className="py-2 pr-4 font-mono text-xs uppercase font-medium">
+                        <th className="py-3 pr-4 text-xs font-semibold">
                           Action
                         </th>
                       </tr>
@@ -1888,7 +2056,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                               )}
                             </td>
                             <td className="py-2.5 pr-4">
-                              Pkr {m.sellingPrice.toFixed(2)}
+                              {formatRs(m.sellingPrice)}
                             </td>
                             <td className="py-2.5 pr-4">
                               {m.expiryDate ? (
@@ -1927,7 +2095,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                   className="p-1.5 rounded-full"
                                   style={{
                                     backgroundColor: palette.redSoft,
-                                    color: "#8C332A",
+                                    color: "var(--red-ink)",
                                   }}
                                 >
                                   <Trash2 size={14} />
@@ -1959,7 +2127,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
             {/* Form View */}
             {page === "add" && !loading && (
-              <LabelCard className="max-w-full">
+              <LabelCard className="anim-view max-w-4xl">
                 <div className="mb-4 pb-3 border-b" style={{ borderColor: theme.line }}>
                   <h2 className="text-base sm:text-lg font-bold font-space flex items-center gap-2">
                     <PlusCircle size={18} style={{ color: palette.mintDeep }} />
@@ -1972,9 +2140,11 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                 <form
                   onSubmit={saveDraft}
+                  onKeyDown={focusNextFieldOnEnter}
                   className="grid sm:grid-cols-2 gap-4"
                 >
                   <Field
+                    enterKeyHint="next"
                     label="Medicine Name"
                     required
                     placeholder="e.g. PANADOL 500MG"
@@ -1988,12 +2158,12 @@ export default function OkPharmacyApp(): React.ReactElement {
                   <div>
                     <div className="flex items-center justify-between">
                       <label
-                        className="text-xs font-mono uppercase flex items-center gap-1.5"
+                        className="text-xs font-semibold flex items-center gap-1.5"
                         style={{ color: theme.inkSoft }}
                       >
                         <span>Barcode / QR Code</span>
                         <span className="text-[10px] opacity-60 font-sans normal-case">
-                          (Optional)
+                          optional
                         </span>
                       </label>
                       <button
@@ -2005,7 +2175,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                         }}
                         className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md transition-colors"
                         style={{
-                          backgroundColor: `${palette.mintDeep}15`,
+                          backgroundColor: "var(--rx-soft)",
                           color: palette.mintDeep,
                         }}
                         title="Scan barcode with camera"
@@ -2017,6 +2187,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     <div className="relative mt-1 flex items-center">
                       <input
                         type="text"
+                        enterKeyHint="next"
                         value={draft.barcode}
                         placeholder="Scan or enter barcode / QR code"
                         onChange={(e) =>
@@ -2035,12 +2206,12 @@ export default function OkPharmacyApp(): React.ReactElement {
                   <div>
                     <div className="flex items-center justify-between">
                       <label
-                        className="text-xs font-mono uppercase flex items-center gap-1.5"
+                        className="text-xs font-semibold flex items-center gap-1.5"
                         style={{ color: theme.inkSoft }}
                       >
                         <span>Category</span>
                         <span className="text-[10px] opacity-60 font-sans normal-case">
-                          (Optional)
+                          optional
                         </span>
                       </label>
                     </div>
@@ -2066,6 +2237,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     {draft.category === CUSTOM_CATEGORY && (
                       <input
                         type="text"
+                        enterKeyHint="next"
                         value={customCategory}
                         onChange={(e) => setCustomCategory(e.target.value)}
                         placeholder="e.g. Beauty Cream"
@@ -2080,6 +2252,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                   </div>
 
                   <Field
+                    enterKeyHint="next"
                     label="Batch Number"
                     placeholder="e.g. B-1029 (defaults to N/A)"
                     value={draft.batchNo}
@@ -2089,6 +2262,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     mono
                   />
                   <Field
+                    enterKeyHint="next"
                     label="Quantity"
                     type="number"
                     placeholder="0"
@@ -2098,6 +2272,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     }
                   />
                   <Field
+                    enterKeyHint="next"
                     label="Buying Price"
                     type="number"
                     placeholder="0.00"
@@ -2107,6 +2282,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     }
                   />
                   <Field
+                    enterKeyHint="next"
                     label="Selling Price"
                     type="number"
                     placeholder="0.00"
@@ -2117,6 +2293,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                   />
                   <div>
                     <Field
+                    enterKeyHint="next"
                       label="Buying Discount (%)"
                       type="number"
                       placeholder="0"
@@ -2145,6 +2322,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       )}
                   </div>
                   <Field
+                    enterKeyHint="next"
                     label="Supplier"
                     placeholder="e.g. Medico Pharma"
                     value={draft.supplier}
@@ -2153,6 +2331,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     }
                   />
                   <Field
+                    enterKeyHint="done"
                     label="Expiry Date"
                     type="date"
                     value={draft.expiryDate}
@@ -2163,7 +2342,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                   {successMessage && (
                     <div
-                      className="sm:col-span-2 text-sm px-3 py-2 rounded-lg"
+                      className="anim-banner sm:col-span-2 text-sm px-3 py-2 rounded-xl"
                       style={{
                         backgroundColor: palette.mint,
                         color: palette.mintDeeper,
@@ -2175,10 +2354,10 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                   {formError && (
                     <div
-                      className="sm:col-span-2 text-sm px-3 py-2 rounded-lg"
+                      className="anim-banner sm:col-span-2 text-sm px-3 py-2 rounded-xl"
                       style={{
                         backgroundColor: palette.redSoft,
-                        color: "#8C332A",
+                        color: "var(--red-ink)",
                       }}
                     >
                       {formError}
@@ -2192,7 +2371,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       className="px-5 py-2.5 rounded-full text-sm font-semibold flex items-center gap-2 disabled:opacity-60"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                     >
                       {saving && <Loader2 size={16} className="animate-spin" />}
@@ -2227,7 +2406,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
             {/* Daily Sell View */}
             {page === "dailySell" && !loading && (
-              <div className="grid lg:grid-cols-2 gap-6">
+              <div className="anim-view grid lg:grid-cols-2 gap-6 items-start">
                 {/* ── Cart / Bulk Sell Form ── */}
                 <LabelCard>
                   <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -2250,7 +2429,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xs transition-transform active:scale-95"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                       title="Open Live Camera Scanner to scan medicines into cart"
                     >
@@ -2261,7 +2440,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                   {sellSuccess && (
                     <div
-                      className="mb-3 px-3 py-2 rounded-lg text-sm flex items-center gap-2"
+                      className="anim-banner mb-3 px-3 py-2 rounded-xl text-sm flex items-center gap-2"
                       style={{
                         backgroundColor: palette.mint,
                         color: palette.mintDeeper,
@@ -2290,7 +2469,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     <div
                       className="p-1.5 rounded-lg flex-shrink-0"
                       style={{
-                        backgroundColor: `${palette.mintDeep}15`,
+                        backgroundColor: "var(--rx-soft)",
                         color: palette.mintDeep,
                       }}
                     >
@@ -2310,7 +2489,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       className="px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-40 transition-colors flex-shrink-0"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                     >
                       Add to Cart
@@ -2341,7 +2520,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                       <div className="sm:col-span-5">
                         <label
-                          className="text-xs font-mono uppercase"
+                          className="text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
                         >
                           Medicine
@@ -2387,7 +2566,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                             <div
                               className="absolute z-30 mt-1 w-full rounded-lg shadow-lg overflow-hidden"
                               style={{
-                                backgroundColor: "#fff",
+                                backgroundColor: "var(--surface)",
                                 border: `1px solid ${theme.line}`,
                               }}
                             >
@@ -2418,7 +2597,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                               {/* Results */}
                               <div
                                 className="max-h-56 overflow-y-auto op-scroll"
-                                style={{ backgroundColor: "#fff" }}
+                                style={{ backgroundColor: "var(--surface)" }}
                               >
                                 {cartFilteredMedicines.length === 0 ? (
                                   <div
@@ -2440,7 +2619,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                           setCartOpen(false);
                                           setCartSearch("");
                                         }}
-                                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-[#F1ECDF]"
+                                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--surface-2)]"
                                         style={{
                                           backgroundColor: selected
                                             ? palette.mint
@@ -2477,7 +2656,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       </div>
                       <div className="sm:col-span-2">
                         <label
-                          className="text-xs font-mono uppercase"
+                          className="text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
                         >
                           Qty
@@ -2498,7 +2677,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       <div className="sm:col-span-2">
                         <div className="flex items-center justify-between">
                           <label
-                            className="text-xs font-mono uppercase"
+                            className="text-xs font-semibold"
                             style={{ color: palette.inkSoft }}
                           >
                             Disc
@@ -2554,7 +2733,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                           className="w-full px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2"
                           style={{
                             backgroundColor: palette.mintDeep,
-                            color: "#fff",
+                            color: "var(--on-accent)",
                           }}
                         >
                           <PlusCircle size={15} />
@@ -2612,7 +2791,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                   {cartItems.length > 0 && (
                     <div className="mb-4">
                       <div
-                        className="text-xs font-mono uppercase mb-2"
+                        className="text-xs font-semibold mb-2"
                         style={{ color: palette.inkSoft }}
                       >
                         Cart ({cartItems.length} items)
@@ -2621,7 +2800,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                         {cartItems.map((item) => (
                           <div
                             key={item.medicineId}
-                            className="p-2.5 rounded-xl text-sm transition-all"
+                            className="anim-row p-2.5 rounded-xl text-sm"
                             style={{
                               backgroundColor: theme.bg,
                               border: `1px solid ${theme.line}`,
@@ -2651,7 +2830,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                 className="p-1 rounded-full hover:opacity-80 transition-colors flex-shrink-0"
                                 style={{
                                   backgroundColor: palette.redSoft,
-                                  color: "#8C332A",
+                                  color: "var(--red-ink)",
                                 }}
                                 title="Remove item"
                               >
@@ -2667,7 +2846,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                               {/* Quantity stepper */}
                               <div className="flex items-center gap-1">
                                 <span
-                                  className="text-xs font-mono uppercase mr-0.5"
+                                  className="text-xs font-semibold mr-0.5"
                                   style={{ color: theme.inkSoft }}
                                 >
                                   Qty:
@@ -2701,7 +2880,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                   }
                                   className="w-12 text-center text-xs font-mono font-semibold py-0.5 rounded outline-none"
                                   style={{
-                                    backgroundColor: "#fff",
+                                    backgroundColor: "var(--surface)",
                                     border: `1px solid ${theme.line}`,
                                     color: theme.ink,
                                   }}
@@ -2728,7 +2907,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                               {/* Per-Item Discount */}
                               <div className="flex items-center gap-1">
                                 <span
-                                  className="text-xs font-mono uppercase"
+                                  className="text-xs font-semibold"
                                   style={{ color: theme.inkSoft }}
                                 >
                                   Disc:
@@ -2737,7 +2916,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                   className="flex items-center rounded-lg overflow-hidden"
                                   style={{
                                     border: `1px solid ${theme.line}`,
-                                    backgroundColor: "#fff",
+                                    backgroundColor: "var(--surface)",
                                   }}
                                 >
                                   <input
@@ -2777,7 +2956,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                         color:
                                           (item.discountType || "percent") ===
                                           "percent"
-                                            ? "#fff"
+                                            ? "var(--on-accent)"
                                             : theme.inkSoft,
                                       }}
                                     >
@@ -2800,7 +2979,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                             : "transparent",
                                         color:
                                           item.discountType === "amount"
-                                            ? "#fff"
+                                            ? "var(--on-accent)"
                                             : theme.inkSoft,
                                       }}
                                     >
@@ -2896,10 +3075,10 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                     {cartError && (
                       <div
-                        className="text-sm px-3 py-2 rounded-lg"
+                        className="anim-banner text-sm px-3 py-2 rounded-xl"
                         style={{
                           backgroundColor: palette.redSoft,
-                          color: "#8C332A",
+                          color: "var(--red-ink)",
                         }}
                       >
                         {cartError}
@@ -2913,7 +3092,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       className="w-full px-5 py-2.5 rounded-full text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                     >
                       {processingSale ? (
@@ -2956,7 +3135,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold"
                         style={{
                           backgroundColor: palette.redSoft,
-                          color: "#8C332A",
+                          color: "var(--red-ink)",
                         }}
                         title="Clear all sales history"
                       >
@@ -2968,7 +3147,7 @@ export default function OkPharmacyApp(): React.ReactElement {
 
                   {saleHistorySuccess && (
                     <div
-                      className="mb-3 px-3 py-2 rounded-lg text-sm"
+                      className="anim-banner mb-3 px-3 py-2 rounded-xl text-sm"
                       style={{
                         backgroundColor: palette.mint,
                         color: palette.mintDeeper,
@@ -2977,12 +3156,23 @@ export default function OkPharmacyApp(): React.ReactElement {
                       {saleHistorySuccess}
                     </div>
                   )}
-                  {saleHistoryError && (
+                  {sellError && (
                     <div
-                      className="mb-3 px-3 py-2 rounded-lg text-sm"
+                      className="anim-banner mb-3 px-3 py-2 rounded-xl text-sm"
                       style={{
                         backgroundColor: palette.redSoft,
-                        color: "#8C332A",
+                        color: "var(--red-ink)",
+                      }}
+                    >
+                      {sellError}
+                    </div>
+                  )}
+                  {saleHistoryError && (
+                    <div
+                      className="anim-banner mb-3 px-3 py-2 rounded-xl text-sm"
+                      style={{
+                        backgroundColor: palette.redSoft,
+                        color: "var(--red-ink)",
                       }}
                     >
                       {saleHistoryError}
@@ -3049,7 +3239,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                           className="px-3 py-2 rounded-full text-sm font-semibold"
                           style={{
                             backgroundColor: palette.amberSoft,
-                            color: "#8A5D1B",
+                            color: "var(--amber-ink)",
                           }}
                         >
                           Clear
@@ -3102,7 +3292,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                           return (
                             <div
                               key={sale.id}
-                              className="p-3 rounded-lg text-sm"
+                              className="anim-row p-3 rounded-xl text-sm"
                               style={{
                                 backgroundColor: theme.bg,
                                 border: `1px solid ${theme.line}`,
@@ -3169,7 +3359,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                     className="font-mono font-bold"
                                     style={{ color: palette.mintDeep }}
                                   >
-                                    Total:{sale.totalPrice.toFixed(2)}Pkr
+                                    Total {formatRs(sale.totalPrice)}
                                   </span>
                                   <span className="ml-2">
                                     <User size={12} className="inline mr-1" />
@@ -3211,7 +3401,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                       className="p-1.5 rounded-full"
                                       style={{
                                         backgroundColor: palette.amberSoft,
-                                        color: "#8A5D1B",
+                                        color: "var(--amber-ink)",
                                       }}
                                       title="Return Item"
                                     >
@@ -3227,7 +3417,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                     className="p-1.5 rounded-full"
                                     style={{
                                       backgroundColor: palette.redSoft,
-                                      color: "#8C332A",
+                                      color: "var(--red-ink)",
                                     }}
                                     title="Delete Sale Record"
                                     disabled={deletingSaleId === sale.id}
@@ -3374,7 +3564,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                       className="ml-auto px-3 py-1 rounded-full text-xs font-semibold disabled:opacity-60"
                                       style={{
                                         backgroundColor: palette.mintDeep,
-                                        color: "#fff",
+                                        color: "var(--on-accent)",
                                       }}
                                     >
                                       {processingSale ? "..." : "Return"}
@@ -3395,13 +3585,13 @@ export default function OkPharmacyApp(): React.ReactElement {
             {/* Receipt Modal */}
             {showReceipt && lastSale && (
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+                className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 onClick={() => setShowReceipt(false)}
               >
                 <div
-                  className="rounded-xl p-6 max-w-sm w-full mx-4 shadow-xl"
+                  className="anim-modal rounded-2xl p-6 max-w-sm w-full max-h-[90vh] overflow-y-auto op-scroll"
                   style={{
-                    backgroundColor: "#fff",
+                    backgroundColor: "var(--surface)",
                     border: `1px solid ${palette.line}`,
                   }}
                   onClick={(e) => e.stopPropagation()}
@@ -3415,14 +3605,17 @@ export default function OkPharmacyApp(): React.ReactElement {
                           className="font-bold font-space text-lg"
                           style={{ color: palette.ink }}
                         >
-                          Brothers
+                          Brothers Pharmacy
                         </span>
                       </div>
+                      <div className="text-xs font-mono" style={{ color: palette.ink }}>
+                        {RECEIPT_CONTACT}
+                      </div>
                       <div
-                        className="text-xs font-mono"
+                        className="text-xs"
                         style={{ color: palette.inkSoft }}
                       >
-                        Sales Receipt
+                        Sales receipt
                       </div>
                       <div
                         className="h-px my-3"
@@ -3476,7 +3669,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     <table className="w-full text-sm mb-3">
                       <thead>
                         <tr
-                          className="text-left text-xs font-mono uppercase"
+                          className="text-left text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
                         >
                           <th className="pb-1 pr-2">Item</th>
@@ -3619,64 +3812,16 @@ export default function OkPharmacyApp(): React.ReactElement {
                   <div className="flex gap-3">
                     <button
                       onClick={() => {
-                        const printContent =
-                          document.getElementById("receipt-content");
-                        if (!printContent) return;
-                        const win = window.open("", "_blank", "width=420,height=800");
-                        if (!win) return;
-
-                        const html = `
-                          <!doctype html>
-                          <html>
-                            <head>
-                              <meta charset="utf-8" />
-                              <title>Sehat Diagnostic Receipt</title>
-                              <style>
-                                @page { size: 80mm auto; margin: 6mm; }
-                                html,body { margin:0; padding:0; -webkit-print-color-adjust: exact; }
-                                /* Force dark, bold text for thermal printers which often
-                                   render light colors faintly. */
-                                body, .receipt, .receipt * { color: #000 !important; font-weight: 700 !important; -webkit-print-color-adjust: exact; }
-                                body { font-family: 'Courier New', monospace; font-size: 13px; line-height:1.2; }
-                                .receipt { max-width: 320px; margin: 0 auto; padding: 4px; }
-                                .center { text-align: center; }
-                                table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-                                th, td { padding: 3px 0; word-break: break-word; vertical-align: top; }
-                                .item { width: 52%; text-align: left; }
-                                .qty { width: 12%; text-align: right; }
-                                .price { width: 18%; text-align: right; }
-                                .total { width: 18%; text-align: right; }
-                                .small { font-size: 11px; }
-                                .divider { height:1px; background:#000; margin:6px 0; }
-                                .right { text-align: right; }
-                                .mono { font-family: 'Courier New', monospace; }
-                              </style>
-                            </head>
-                            <body>
-                              <div class="receipt mono">
-                                ${printContent.innerHTML}
-                                <div class="divider"></div>
-                                <p class="center small">Downloaded from Brothers System</p>
-                              </div>
-                              <script>
-                                window.onload = function() { window.focus(); window.print(); setTimeout(() => window.close(), 200); }
-                              </script>
-                            </body>
-                          </html>
-                        `;
-
-                        win.document.open();
-                        win.document.write(html);
-                        win.document.close();
+                        printReceipt(lastSale);
                       }}
                       className="flex-1 px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2"
                       style={{
                         backgroundColor: palette.mintDeep,
-                        color: "#fff",
+                        color: "var(--on-accent)",
                       }}
                     >
-                      <Download size={14} />
-                      Download / Print
+                      <Printer size={14} />
+                      Print receipt
                     </button>
                     <button
                       onClick={() => setShowReceipt(false)}
@@ -3697,13 +3842,13 @@ export default function OkPharmacyApp(): React.ReactElement {
             {/* Delete Sale Confirmation Modal */}
             {confirmDeleteSaleId && (
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+                className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 onClick={() => setConfirmDeleteSaleId(null)}
               >
                 <div
-                  className="rounded-xl p-6 max-w-sm w-full mx-4 shadow-xl"
+                  className="anim-modal rounded-2xl p-6 max-w-sm w-full max-h-[90vh] overflow-y-auto op-scroll"
                   style={{
-                    backgroundColor: "#fff",
+                    backgroundColor: "var(--surface)",
                     border: `1px solid ${palette.line}`,
                   }}
                   onClick={(e) => e.stopPropagation()}
@@ -3740,7 +3885,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                       onClick={() => handleDeleteSale(confirmDeleteSaleId)}
                       disabled={deletingSaleId === confirmDeleteSaleId}
                       className="flex-1 px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
-                      style={{ backgroundColor: palette.red, color: "#fff" }}
+                      style={{ backgroundColor: palette.red, color: "var(--on-accent)" }}
                     >
                       {deletingSaleId === confirmDeleteSaleId ? (
                         <>
@@ -3759,13 +3904,13 @@ export default function OkPharmacyApp(): React.ReactElement {
             {/* Clear All Sales Confirmation Modal */}
             {clearAllConfirm && (
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+                className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 onClick={() => setClearAllConfirm(false)}
               >
                 <div
-                  className="rounded-xl p-6 max-w-sm w-full mx-4 shadow-xl"
+                  className="anim-modal rounded-2xl p-6 max-w-sm w-full max-h-[90vh] overflow-y-auto op-scroll"
                   style={{
-                    backgroundColor: "#fff",
+                    backgroundColor: "var(--surface)",
                     border: `1px solid ${palette.line}`,
                   }}
                   onClick={(e) => e.stopPropagation()}
@@ -3802,7 +3947,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     <button
                       onClick={confirmClearAllSales}
                       className="flex-1 px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2"
-                      style={{ backgroundColor: palette.red, color: "#fff" }}
+                      style={{ backgroundColor: palette.red, color: "var(--on-accent)" }}
                     >
                       <Trash2 size={14} />
                       Clear All
@@ -3841,8 +3986,236 @@ export default function OkPharmacyApp(): React.ReactElement {
           </main>
         </div>
       </div>
+
+      {/* Bottom tab bar (phones) */}
+      <nav className="tabbar md:hidden" aria-label="Main">
+        <div className="relative grid grid-cols-4">
+          <span
+            className="tab-capsule"
+            style={{ width: "25%", transform: `translateX(${activeNavIndex * 100}%)` }}
+            aria-hidden
+          />
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = page === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => goTo(item.key)}
+                aria-current={active ? "page" : undefined}
+                className="relative z-[1] flex flex-col items-center justify-center gap-0.5 h-14 rounded-full text-[11px] font-semibold"
+                style={{ color: active ? "var(--on-accent)" : "var(--rail-ink)" }}
+              >
+                <Icon size={20} />
+                {item.short}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
+}
+
+/** In a data-entry form, Enter moves to the next field instead of submitting.
+ *  Enter on the last field submits, so the whole form can be filled from the
+ *  keyboard (or a handheld barcode scanner, which sends Enter after a scan). */
+function focusNextFieldOnEnter(e: React.KeyboardEvent<HTMLFormElement>) {
+  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+  const target = e.target;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+  e.preventDefault();
+
+  const fields = Array.from(
+    e.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select"),
+  ).filter((el) => !el.disabled && el.type !== "hidden" && el.offsetParent !== null);
+  const next = fields[fields.indexOf(target) + 1];
+
+  if (!next) {
+    e.currentTarget.requestSubmit();
+    return;
+  }
+  next.focus();
+  if (next instanceof HTMLInputElement && next.type !== "date") {
+    try {
+      next.select();
+    } catch {
+      /* some input types don't support selection */
+    }
+  }
+}
+
+// ─── Thermal receipt (58 mm) ────────────────────────────────────────────────
+//
+// Small "token" printers use 58 mm paper with roughly 48 mm of printable
+// width (384 dots at 203 dpi), about 32 characters per line. Light greys and
+// thin type print faintly on thermal paper, so everything is solid black and
+// bold, and every row is a simple flex line that survives any print driver.
+
+const RECEIPT_PAPER_MM = 58;
+const RECEIPT_PRINT_WIDTH_MM = 48;
+const RECEIPT_CONTACT = "+92 311 9694382";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+const money = (n: number) =>
+  (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function buildReceiptHtml(sale: Sale): string {
+  const items: CartItem[] =
+    sale.items && sale.items.length > 0
+      ? sale.items
+      : [
+          {
+            medicineId: sale.medicineId,
+            medicineName: sale.medicineName,
+            batchNo: sale.batchNo,
+            quantity: sale.quantitySold,
+            unitPrice: sale.unitPrice,
+            totalPrice: sale.totalPrice,
+          },
+        ];
+  const gross = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const discount =
+    sale.discountAmount && sale.discountAmount > 0
+      ? sale.discountAmount
+      : items.reduce((sum, i) => sum + (i.discountAmount || 0), 0);
+  const total = sale.totalPrice ?? Math.max(gross - discount, 0);
+  const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
+  const date = new Date(sale.date);
+  const receiptNo = sale.id.slice(-6).toUpperCase();
+
+  const row = (left: string, right: string, cls = "") =>
+    `<div class="row ${cls}"><span>${left}</span><span>${right}</span></div>`;
+
+  const lines = items
+    .map((item) => {
+      const disc =
+        item.discountAmount && item.discountAmount > 0
+          ? row(
+              `&nbsp;&nbsp;Disc ${escapeHtml(item.discount)}${item.discountType === "amount" ? " Rs" : "%"}`,
+              `-${money(item.discountAmount)}`,
+            )
+          : "";
+      return `<div class="item">
+        <div class="name">${escapeHtml(item.medicineName)}</div>
+        ${row(`&nbsp;&nbsp;${item.quantity} x ${money(item.unitPrice)}`, money(item.quantity * item.unitPrice))}
+        ${disc}
+      </div>`;
+    })
+    .join("");
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Receipt ${escapeHtml(receiptNo)}</title>
+<style>
+  @page { size: ${RECEIPT_PAPER_MM}mm auto; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body {
+    width: ${RECEIPT_PAPER_MM}mm;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: #000;
+    font-weight: 700;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .receipt { width: ${RECEIPT_PRINT_WIDTH_MM}mm; margin: 0 auto; padding: 2mm 0 4mm; }
+  .center { text-align: center; }
+  .shop { font-size: 15px; letter-spacing: 0.5px; }
+  .muted { font-size: 10.5px; }
+  .rule { border-top: 1px dashed #000; margin: 5px 0; }
+  .rule.solid { border-top-style: solid; }
+  .row { display: flex; justify-content: space-between; gap: 6px; }
+  .row span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .row span:last-child { white-space: nowrap; text-align: right; }
+  .item { margin-bottom: 3px; }
+  .name { overflow-wrap: anywhere; }
+  .total { font-size: 14px; margin-top: 2px; }
+  .feed { height: 8mm; }
+</style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="center shop">BROTHERS PHARMACY</div>
+    <div class="center">Ph: ${escapeHtml(RECEIPT_CONTACT)}</div>
+    <div class="center muted">Sales receipt</div>
+    <div class="rule"></div>
+    ${row("Receipt", `#${escapeHtml(receiptNo)}`)}
+    ${row("Date", date.toLocaleDateString("en-GB"))}
+    ${row("Time", date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}
+    ${row("Customer", escapeHtml(sale.customerName || "Walk-in Customer"))}
+    <div class="rule"></div>
+    ${lines}
+    <div class="rule"></div>
+    ${row("Subtotal", money(gross))}
+    ${discount > 0 ? row("Discount", `-${money(discount)}`) : ""}
+    <div class="rule solid"></div>
+    ${row("TOTAL Rs", money(total), "total")}
+    <div class="rule"></div>
+    ${row(`Items: ${items.length}`, `Qty: ${totalQty}`, "muted")}
+    <div class="rule"></div>
+    <div class="center">Thank you for your purchase!</div>
+    <div class="center muted">Get well soon</div>
+    <div class="feed"></div>
+  </div>
+</body>
+</html>`;
+}
+
+/** Prints the receipt through a hidden iframe so it works inside the installed
+ *  app (where pop-ups are blocked). iOS prints iframes unreliably, so it gets a
+ *  new window instead. */
+function printReceipt(sale: Sale) {
+  const html = buildReceiptHtml(sale);
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+  if (isIOS) {
+    const win = window.open("", "_blank", "width=360,height=640");
+    if (!win) return;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.onafterprint = () => win.close();
+    setTimeout(() => {
+      win.focus();
+      win.print();
+    }, 250);
+    return;
+  }
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText =
+    "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) {
+    frame.remove();
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  const cleanup = () => setTimeout(() => frame.remove(), 500);
+  win.onafterprint = cleanup;
+  setTimeout(() => {
+    win.focus();
+    win.print();
+    // Some browsers never fire afterprint; don't leave the frame behind.
+    setTimeout(cleanup, 60_000);
+  }, 150);
 }
 
 function Field({
@@ -3854,6 +4227,7 @@ function Field({
   placeholder = "",
   required = false,
   actionButton,
+  enterKeyHint,
 }: {
   label: string;
   value: string | number;
@@ -3863,37 +4237,45 @@ function Field({
   placeholder?: string;
   required?: boolean;
   actionButton?: React.ReactNode;
+  enterKeyHint?: React.InputHTMLAttributes<HTMLInputElement>["enterKeyHint"];
 }) {
+  const id = React.useId();
   return (
     <div>
       <div className="flex items-center justify-between">
         <label
-          className="text-xs font-mono uppercase flex items-center gap-1.5"
-          style={{ color: "#3E5850" }}
+          htmlFor={id}
+          className="text-xs font-semibold flex items-center gap-1.5"
+          style={{ color: "var(--ink-soft)" }}
         >
           <span>{label}</span>
           {required ? (
-            <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold text-[#8C332A] bg-[#F1D9D3]">
+            <span
+              className="text-[10px] px-1.5 py-px rounded-full font-semibold"
+              style={{ color: "var(--red-ink)", backgroundColor: "var(--red-soft)" }}
+            >
               Required
             </span>
           ) : (
-            <span className="text-[10px] opacity-60 font-sans normal-case">
-              (Optional)
-            </span>
+            <span className="text-[11px] font-normal opacity-70">optional</span>
           )}
         </label>
         {actionButton}
       </div>
       <input
+        id={id}
         type={type}
         value={value}
         placeholder={placeholder}
+        required={required}
+        enterKeyHint={enterKeyHint}
+        inputMode={type === "number" ? "decimal" : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className={`w-full mt-1 px-3 py-2 rounded-lg text-sm outline-none ${mono ? "font-mono" : ""}`}
+        className={`w-full mt-1.5 px-3 h-11 rounded-xl text-sm outline-none ${mono ? "font-mono" : ""}`}
         style={{
-          backgroundColor: "#FBF7EF",
-          border: "1px solid #D9D0BC",
-          color: "#15332D",
+          backgroundColor: "var(--surface-2)",
+          border: "1px solid var(--line)",
+          color: "var(--ink)",
         }}
       />
     </div>
