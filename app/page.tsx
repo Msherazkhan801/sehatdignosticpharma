@@ -477,6 +477,8 @@ export default function OkPharmacyApp(): React.ReactElement {
   const [sellSuccess, setSellSuccess] = useState<string>("");
   const [lastSale, setLastSale] = useState<Sale | null>(null);
   const [showReceipt, setShowReceipt] = useState<boolean>(false);
+  // Receipt paper width, remembered per device (one shop may have both printers).
+  const [receiptPaper, setReceiptPaper] = useState<PaperSize>(loadPaperSize);
   const [processingSale, setProcessingSale] = useState<boolean>(false);
   const [returningSale, setReturningSale] = useState<string | null>(null);
   const [returningMedicineId, setReturningMedicineId] = useState<string>("");
@@ -3791,6 +3793,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                           className="text-left text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
                         >
+                          <th className="pb-1 pr-2 w-6">#</th>
                           <th className="pb-1 pr-2">Item</th>
                           <th className="pb-1 pr-2">Qty</th>
                           <th className="pb-1 pr-2">Price</th>
@@ -3810,6 +3813,12 @@ export default function OkPharmacyApp(): React.ReactElement {
                             ]
                         ).map((item, idx) => (
                           <tr key={idx}>
+                            <td
+                              className="py-1 pr-2 text-left font-mono align-top"
+                              style={{ color: palette.inkSoft }}
+                            >
+                              {idx + 1}
+                            </td>
                             <td
                               className="py-1 pr-2 text-left text-xs"
                               style={{ color: palette.inkSoft }}
@@ -3928,10 +3937,56 @@ export default function OkPharmacyApp(): React.ReactElement {
                     </div>
                   </div>
 
+                  {/* Paper width for the thermal printer */}
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <span
+                      id="paper-size-label"
+                      className="text-xs font-semibold"
+                      style={{ color: palette.inkSoft }}
+                    >
+                      Paper size
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-labelledby="paper-size-label"
+                      className="relative grid grid-cols-2 p-1 rounded-full"
+                      style={{ backgroundColor: theme.bg, border: `1px solid ${theme.line}` }}
+                    >
+                      <span
+                        aria-hidden
+                        className="absolute top-1 bottom-1 left-1 rounded-full"
+                        style={{
+                          width: "calc(50% - 4px)",
+                          backgroundColor: palette.mintDeep,
+                          transform: receiptPaper === 80 ? "translateX(100%)" : "none",
+                          transition: "transform 0.35s var(--ease-spring)",
+                        }}
+                      />
+                      {([58, 80] as const).map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          role="radio"
+                          aria-checked={receiptPaper === size}
+                          onClick={() => {
+                            setReceiptPaper(size);
+                            savePaperSize(size);
+                          }}
+                          className="relative z-[1] px-4 h-8 rounded-full text-xs font-semibold font-mono"
+                          style={{
+                            color: receiptPaper === size ? "var(--on-accent)" : theme.ink,
+                          }}
+                        >
+                          {size} mm
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="flex gap-3">
                     <button
                       onClick={() => {
-                        printReceipt(lastSale);
+                        printReceipt(lastSale, receiptPaper);
                       }}
                       className="flex-1 px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2"
                       style={{
@@ -4240,16 +4295,45 @@ function focusNextFieldOnEnter(e: React.KeyboardEvent<HTMLFormElement>) {
   }
 }
 
-// ─── Thermal receipt (58 mm) ────────────────────────────────────────────────
+// ─── Thermal receipt (58 mm / 80 mm) ────────────────────────────────────────
 //
-// Small "token" printers use 58 mm paper with roughly 48 mm of printable
-// width (384 dots at 203 dpi), about 32 characters per line. Light greys and
-// thin type print faintly on thermal paper, so everything is solid black and
-// bold, and every row is a simple flex line that survives any print driver.
+// Small "token" printers use 58 mm paper with about 48 mm of printable width
+// (384 dots at 203 dpi, ~32 characters a line); 80 mm printers print about
+// 72 mm (576 dots, ~48 characters). Light greys and thin type print faintly on
+// thermal paper, so everything is solid black and bold.
+//
+// 58 mm lists each item as "1. NAME" with its qty x rate line underneath;
+// 80 mm is wide enough for a proper # / Item / Qty / Rate / Amount table.
 
-const RECEIPT_PAPER_MM = 58;
-const RECEIPT_PRINT_WIDTH_MM = 48;
+type PaperSize = 58 | 80;
+
+const PAPER: Record<
+  PaperSize,
+  { printMm: number; font: number; small: number; shop: number; total: number; logoMm: number }
+> = {
+  58: { printMm: 48, font: 11.5, small: 10.5, shop: 15, total: 14, logoMm: 18 },
+  80: { printMm: 72, font: 12.5, small: 11, shop: 19, total: 17, logoMm: 24 },
+};
+
 const RECEIPT_CONTACT = "+92 311 9694382";
+const PAPER_STORAGE_KEY = "brx-receipt-paper";
+
+function loadPaperSize(): PaperSize {
+  if (typeof window === "undefined") return 58;
+  try {
+    return localStorage.getItem(PAPER_STORAGE_KEY) === "80" ? 80 : 58;
+  } catch {
+    return 58;
+  }
+}
+
+function savePaperSize(size: PaperSize) {
+  try {
+    localStorage.setItem(PAPER_STORAGE_KEY, String(size));
+  } catch {
+    /* private mode */
+  }
+}
 
 function escapeHtml(value: unknown): string {
   return String(value ?? "")
@@ -4262,7 +4346,8 @@ function escapeHtml(value: unknown): string {
 const money = (n: number) =>
   (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function buildReceiptHtml(sale: Sale): string {
+function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
+  const spec = PAPER[paper];
   const items: CartItem[] =
     sale.items && sale.items.length > 0
       ? sale.items
@@ -4291,22 +4376,46 @@ function buildReceiptHtml(sale: Sale): string {
   const row = (left: string, right: string, cls = "") =>
     `<div class="row ${cls}"><span>${left}</span><span>${right}</span></div>`;
 
-  const lines = items
-    .map((item) => {
-      const disc =
-        item.discountAmount && item.discountAmount > 0
-          ? row(
-              `&nbsp;&nbsp;Disc ${escapeHtml(item.discount)}${item.discountType === "amount" ? " Rs" : "%"}`,
-              `-${money(item.discountAmount)}`,
-            )
-          : "";
-      return `<div class="item">
-        <div class="name">${escapeHtml(item.medicineName)}</div>
-        ${row(`&nbsp;&nbsp;${item.quantity} x ${money(item.unitPrice)}`, money(item.quantity * item.unitPrice))}
+  const discLabel = (item: CartItem) =>
+    `Disc ${escapeHtml(item.discount)}${item.discountType === "amount" ? " Rs" : "%"}`;
+  const hasDisc = (item: CartItem) => Boolean(item.discountAmount && item.discountAmount > 0);
+
+  const lines =
+    paper === 58
+      ? items
+          .map((item, i) => {
+            const disc = hasDisc(item)
+              ? row(`<span class="indent">${discLabel(item)}</span>`, `-${money(item.discountAmount || 0)}`)
+              : "";
+            return `<div class="item">
+        <div class="name"><span class="sn">${i + 1}.</span><span>${escapeHtml(item.medicineName)}</span></div>
+        ${row(`<span class="indent">${item.quantity} x ${money(item.unitPrice)}</span>`, money(item.quantity * item.unitPrice))}
         ${disc}
       </div>`;
-    })
-    .join("");
+          })
+          .join("")
+      : `<table class="items">
+        <colgroup><col class="c-sn" /><col /><col class="c-qty" /><col class="c-rate" /><col class="c-amt" /></colgroup>
+        <thead><tr><th>#</th><th class="l">Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
+        <tbody>${items
+          .map(
+            (item, i) => `<tr class="it">
+            <td>${i + 1}</td>
+            <td class="l name80" colspan="4">${escapeHtml(item.medicineName)}</td>
+          </tr>
+          <tr class="nums">
+            <td></td><td></td>
+            <td>${item.quantity}</td>
+            <td>${money(item.unitPrice)}</td>
+            <td>${money(item.quantity * item.unitPrice)}</td>
+          </tr>${
+            hasDisc(item)
+              ? `<tr class="disc"><td></td><td class="l" colspan="3">${discLabel(item)}</td><td>-${money(item.discountAmount || 0)}</td></tr>`
+              : ""
+          }`,
+          )
+          .join("")}</tbody>
+      </table>`;
 
   return `<!doctype html>
 <html>
@@ -4314,33 +4423,47 @@ function buildReceiptHtml(sale: Sale): string {
 <meta charset="utf-8" />
 <title>Receipt ${escapeHtml(receiptNo)}</title>
 <style>
-  @page { size: ${RECEIPT_PAPER_MM}mm auto; margin: 0; }
+  @page { size: ${paper}mm auto; margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #fff; }
   body {
-    width: ${RECEIPT_PAPER_MM}mm;
+    width: ${paper}mm;
     font-family: "Courier New", Courier, monospace;
-    font-size: 11.5px;
+    font-size: ${spec.font}px;
     line-height: 1.3;
     color: #000;
     font-weight: 700;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .receipt { width: ${RECEIPT_PRINT_WIDTH_MM}mm; margin: 0 auto; padding: 2mm 0 4mm; }
+  .receipt { width: ${spec.printMm}mm; margin: 0 auto; padding: 2mm 0 4mm; }
   .center { text-align: center; }
-  .shop { font-size: 15px; letter-spacing: 0.5px; }
-  .muted { font-size: 10.5px; }
+  .shop { font-size: ${spec.shop}px; letter-spacing: 0.5px; }
+  .muted { font-size: ${spec.small}px; }
   .rule { border-top: 1px dashed #000; margin: 5px 0; }
   .rule.solid { border-top-style: solid; }
   .row { display: flex; justify-content: space-between; gap: 6px; }
   .row span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .row span:last-child { white-space: nowrap; text-align: right; }
   .item { margin-bottom: 3px; }
-  .name { overflow-wrap: anywhere; }
-  .total { font-size: 14px; margin-top: 2px; }
+  .name { display: flex; gap: 4px; overflow-wrap: anywhere; }
+  .sn { flex-shrink: 0; min-width: 2.2ch; }
+  .indent { padding-left: 2.6ch; }
+  .total { font-size: ${spec.total}px; margin-top: 2px; }
   .feed { height: 8mm; }
-  .logo { display: block; width: 18mm; height: auto; margin: 0 auto 2mm; }
+  .logo { display: block; width: ${spec.logoMm}mm; height: auto; margin: 0 auto 2mm; }
+  table.items { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  table.items th, table.items td { padding: 1px 0 1px 4px; text-align: right; vertical-align: top; overflow-wrap: break-word; }
+  table.items th:first-child, table.items td:first-child { padding-left: 0; text-align: left; }
+  table.items .l { text-align: left; }
+  table.items thead th { border-bottom: 1px dashed #000; padding-bottom: 4px; white-space: nowrap; overflow: visible; }
+  table.items tr.it td { padding-top: 5px; }
+  table.items .name80 { padding-left: 0; }
+  table.items tr.disc td { padding-top: 0; font-size: ${spec.small}px; }
+  .c-sn { width: 3.5ch; }
+  .c-qty { width: 5ch; }
+  .c-rate { width: 11ch; }
+  .c-amt { width: 12ch; }
 </style>
 </head>
 <body>
@@ -4394,8 +4517,8 @@ function whenImagesLoaded(doc: Document): Promise<void> {
 /** Prints the receipt through a hidden iframe so it works inside the installed
  *  app (where pop-ups are blocked). iOS prints iframes unreliably, so it gets a
  *  new window instead. */
-function printReceipt(sale: Sale) {
-  const html = buildReceiptHtml(sale);
+function printReceipt(sale: Sale, paper: PaperSize = 58) {
+  const html = buildReceiptHtml(sale, paper);
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
   if (isIOS) {
