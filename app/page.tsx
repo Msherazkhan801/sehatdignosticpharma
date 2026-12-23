@@ -15,7 +15,6 @@ import {
   Pencil,
   Trash2,
   AlertTriangle,
-  Cross,
   TrendingUp,
   Boxes,
   CircleAlert,
@@ -112,13 +111,27 @@ const theme = {
 };
 
 const CATEGORIES = [
-  "Tablet",
-  "Syrup",
+"Tablet",
   "Capsule",
+  "Syrup",
+  "Suspension",
+  "Powder / Sachet",
   "Injection",
+  "IV Fluid / Infusion",
   "Ointment",
+  "Cream / Gel",
   "Drops",
+  "Inhaler / Respules",
+  "Spray",
+  "Suppository",
+  "Patch",
   "Surgical",
+  "Dressings & Bandages",
+  "Medical Devices",
+  "Vitamins & Supplements",
+  "Baby Care",
+  "Personal Care",
+  "Herbal / OTC",
 ];
 const CUSTOM_CATEGORY = "__custom__";
 const LOW_STOCK_THRESHOLD = 4;
@@ -231,6 +244,31 @@ function Pill({
     >
       {children}
     </span>
+  );
+}
+
+/** The pharmacy's logo on a white tile (the artwork has a white background,
+ *  so a tile keeps it clean on the dark sidebar and in dark mode). */
+function BrandMark({ size, className = "" }: { size: number; className?: string }) {
+  return (
+    <div
+      className={`anim-pop flex items-center justify-center rounded-xl bg-white flex-shrink-0 ${className}`}
+      style={{
+        width: size,
+        height: size,
+        boxShadow: "0 0 0 1px rgb(14 43 47 / 0.08), 0 6px 16px -8px rgb(0 0 0 / 0.5)",
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- plain file so it's precached for offline use */}
+      <img
+        src="/logo.png"
+        alt="Brothers Pharmacy logo"
+        width={Math.round(size * 0.58)}
+        height={Math.round(size * 0.82)}
+        style={{ height: size * 0.82, width: "auto" }}
+        draggable={false}
+      />
+    </div>
   );
 }
 
@@ -450,6 +488,11 @@ export default function OkPharmacyApp(): React.ReactElement {
     null,
   );
   const [clearAllConfirm, setClearAllConfirm] = useState<boolean>(false);
+
+  // Delete a medicine (from the dashboard's expiry list or the inventory table)
+  const [medicineToDelete, setMedicineToDelete] = useState<Medicine | null>(null);
+  const [deletingMedicine, setDeletingMedicine] = useState<boolean>(false);
+  const [deleteNotice, setDeleteNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const [saleHistoryError, setSaleHistoryError] = useState<string>("");
   const [saleHistorySuccess, setSaleHistorySuccess] = useState<string>("");
 
@@ -794,14 +837,25 @@ export default function OkPharmacyApp(): React.ReactElement {
     setPage("add");
   }
 
-  async function removeMedicine(id: string) {
-    if (!isFirebaseConfigured) return;
+  async function confirmDeleteMedicine() {
+    if (!medicineToDelete || !isFirebaseConfigured) return;
+    const med = medicineToDelete;
+    setDeletingMedicine(true);
+    setDeleteNotice(null);
     try {
-      await deleteMedicine(id);
-      setMedicines((prev) => prev.filter((m) => m.id !== id));
+      await deleteMedicine(med.id);
+      setMedicines((prev) => prev.filter((m) => m.id !== med.id));
+      setDeleteNotice({ text: `Deleted ${med.name} from inventory.`, isError: false });
+      setMedicineToDelete(null);
     } catch (err) {
       console.error("Failed to delete medicine:", err);
-      setFormError("Could not delete medicine. Please try again.");
+      setDeleteNotice({
+        text: `Couldn't delete ${med.name}. Check your connection and try again.`,
+        isError: true,
+      });
+      setMedicineToDelete(null);
+    } finally {
+      setDeletingMedicine(false);
     }
   }
 
@@ -1415,12 +1469,7 @@ export default function OkPharmacyApp(): React.ReactElement {
           style={{ backgroundColor: "var(--rail)", color: "var(--rail-ink)" }}
         >
           <div className="flex items-center gap-3 px-5 pt-6 pb-8">
-            <div
-              className="anim-cross flex items-center justify-center rounded-xl flex-shrink-0"
-              style={{ width: 40, height: 40, backgroundColor: "var(--rx)" }}
-            >
-              <Cross size={20} color="#fff" strokeWidth={2.6} />
-            </div>
+            <BrandMark size={48} />
             <div className="min-w-0">
               <div className="font-space leading-tight text-[15px] text-white">
                 Brothers Pharmacy
@@ -1486,13 +1535,7 @@ export default function OkPharmacyApp(): React.ReactElement {
               paddingTop: "max(0.75rem, env(safe-area-inset-top))",
             }}
           >
-            <div
-              className="md:hidden anim-cross flex items-center justify-center rounded-lg flex-shrink-0"
-              style={{ width: 34, height: 34, backgroundColor: "var(--rx)" }}
-              aria-hidden
-            >
-              <Cross size={17} color="#fff" strokeWidth={2.6} />
-            </div>
+            <BrandMark size={38} className="md:hidden" />
             <div className="min-w-0">
               <h1 key={pageTitle} className="anim-banner text-lg sm:text-xl font-space leading-tight truncate">
                 {pageTitle}
@@ -1835,7 +1878,32 @@ export default function OkPharmacyApp(): React.ReactElement {
                         <h2 className="font-semibold font-space">
                           Expiring and expired
                         </h2>
+                        {expiringMedicines.length > 0 && (
+                          <span className="ml-auto text-xs" style={{ color: theme.inkSoft }}>
+                            {expiringMedicines.length} {expiringMedicines.length === 1 ? "item" : "items"}
+                          </span>
+                        )}
                       </div>
+                      {deleteNotice && (
+                        <div
+                          key={deleteNotice.text}
+                          role="status"
+                          className="anim-banner mb-3 px-3 py-2 rounded-xl text-sm flex items-center gap-2"
+                          style={{
+                            backgroundColor: deleteNotice.isError ? palette.redSoft : palette.mint,
+                            color: deleteNotice.isError ? "var(--red-ink)" : palette.mintDeeper,
+                          }}
+                        >
+                          <span className="flex-1">{deleteNotice.text}</span>
+                          <button
+                            onClick={() => setDeleteNotice(null)}
+                            className="p-1 -m-1 rounded-full"
+                            aria-label="Dismiss"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      )}
                       {expiringMedicines.length === 0 ? (
                         <p
                           className="text-sm"
@@ -1855,20 +1923,39 @@ export default function OkPharmacyApp(): React.ReactElement {
                                   borderBottom: `1px solid ${theme.line}`,
                                 }}
                               >
-                                <div>
-                                  <div className="font-medium">{m.name}</div>
+                                <div className="min-w-0">
+                                  <div className="font-medium truncate">{m.name}</div>
                                   <div
                                     className="text-xs font-mono"
                                     style={{ color: theme.inkSoft }}
                                   >
                                     Expires {m.expiryDate}
+                                    {m.batchNo && m.batchNo !== "N/A" ? ` · Batch ${m.batchNo}` : ""}
+                                    {` · ${m.quantity} in stock`}
                                   </div>
                                 </div>
-                                <Pill tone={status === "expired" ? "red" : "amber"}>
-                                  {status === "expired"
-                                    ? "Expired"
-                                    : `${daysUntil(m.expiryDate)} days left`}
-                                </Pill>
+                                <div className="flex items-center gap-2 flex-shrink-0">
+                                  <Pill tone={status === "expired" ? "red" : "amber"}>
+                                    {status === "expired"
+                                      ? "Expired"
+                                      : `${daysUntil(m.expiryDate)} days left`}
+                                  </Pill>
+                                  <button
+                                    onClick={() => {
+                                      setDeleteNotice(null);
+                                      setMedicineToDelete(m);
+                                    }}
+                                    className="p-1.5 rounded-full"
+                                    style={{
+                                      backgroundColor: palette.redSoft,
+                                      color: "var(--red-ink)",
+                                    }}
+                                    title={`Delete ${m.name}`}
+                                    aria-label={`Delete ${m.name}`}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -1910,6 +1997,26 @@ export default function OkPharmacyApp(): React.ReactElement {
             {/* Inventory Table */}
             {page === "inventory" && !loading && (
               <LabelCard className="anim-view">
+                {deleteNotice && (
+                  <div
+                    key={deleteNotice.text}
+                    role="status"
+                    className="anim-banner mb-4 px-3 py-2 rounded-xl text-sm flex items-center gap-2"
+                    style={{
+                      backgroundColor: deleteNotice.isError ? palette.redSoft : palette.mint,
+                      color: deleteNotice.isError ? "var(--red-ink)" : palette.mintDeeper,
+                    }}
+                  >
+                    <span className="flex-1">{deleteNotice.text}</span>
+                    <button
+                      onClick={() => setDeleteNotice(null)}
+                      className="p-1 -m-1 rounded-full"
+                      aria-label="Dismiss"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-col sm:flex-row gap-3 mb-4">
                   <div
                     className="flex items-center gap-2 flex-1 px-3 py-2 rounded-full"
@@ -2091,7 +2198,12 @@ export default function OkPharmacyApp(): React.ReactElement {
                                   <Pencil size={14} />
                                 </button>
                                 <button
-                                  onClick={() => removeMedicine(m.id)}
+                                  onClick={() => {
+                                    setDeleteNotice(null);
+                                    setMedicineToDelete(m);
+                                  }}
+                                  title={`Delete ${m.name}`}
+                                  aria-label={`Delete ${m.name}`}
                                   className="p-1.5 rounded-full"
                                   style={{
                                     backgroundColor: palette.redSoft,
@@ -3599,8 +3711,15 @@ export default function OkPharmacyApp(): React.ReactElement {
                   {/* Receipt Content */}
                   <div id="receipt-content" className="text-center">
                     <div className="mb-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- plain file so it works offline */}
+                      <img
+                        src="/logo.png"
+                        alt=""
+                        width={56}
+                        height={79}
+                        className="mx-auto mb-2 h-[72px] w-auto"
+                      />
                       <div className="flex items-center justify-center gap-2 mb-1">
-                        <Cross size={16} color={palette.mintDeep} />
                         <span
                           className="font-bold font-space text-lg"
                           style={{ color: palette.ink }}
@@ -3840,6 +3959,82 @@ export default function OkPharmacyApp(): React.ReactElement {
             )}
 
             {/* Delete Sale Confirmation Modal */}
+            {/* Delete Medicine Confirmation Modal (dashboard expiry list + inventory table) */}
+            {medicineToDelete && (
+              <div
+                className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                onClick={() => !deletingMedicine && setMedicineToDelete(null)}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="delete-medicine-title"
+                  className="anim-modal rounded-2xl p-6 max-w-sm w-full"
+                  style={{
+                    backgroundColor: "var(--surface)",
+                    border: `1px solid ${palette.line}`,
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-2 mb-3">
+                    <Trash2 size={18} style={{ color: palette.red }} />
+                    <h3
+                      id="delete-medicine-title"
+                      className="font-bold font-space"
+                      style={{ color: palette.ink }}
+                    >
+                      Delete {medicineToDelete.name}?
+                    </h3>
+                  </div>
+                  <div
+                    className="rounded-xl px-3 py-2 mb-3 text-sm font-mono"
+                    style={{ backgroundColor: theme.bg, color: palette.ink }}
+                  >
+                    {medicineToDelete.batchNo && medicineToDelete.batchNo !== "N/A" && (
+                      <div>Batch {medicineToDelete.batchNo}</div>
+                    )}
+                    {medicineToDelete.expiryDate && (
+                      <div>Expiry {medicineToDelete.expiryDate}</div>
+                    )}
+                    <div>{medicineToDelete.quantity} in stock</div>
+                  </div>
+                  <p className="text-sm mb-4" style={{ color: palette.inkSoft }}>
+                    This removes it from your inventory and can&apos;t be undone. Its past
+                    sales stay in history but no longer count in the dashboard totals.
+                  </p>
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => setMedicineToDelete(null)}
+                      disabled={deletingMedicine}
+                      className="flex-1 px-4 py-2 rounded-full text-sm font-semibold disabled:opacity-60"
+                      style={{
+                        backgroundColor: theme.bg,
+                        border: `1px solid ${theme.line}`,
+                        color: theme.ink,
+                      }}
+                      autoFocus
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={confirmDeleteMedicine}
+                      disabled={deletingMedicine}
+                      className="flex-1 px-4 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                      style={{ backgroundColor: palette.red, color: "var(--on-accent)" }}
+                    >
+                      {deletingMedicine ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" /> Deleting…
+                        </>
+                      ) : (
+                        <>Delete medicine</>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {confirmDeleteSaleId && (
               <div
                 className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -4090,6 +4285,8 @@ function buildReceiptHtml(sale: Sale): string {
   const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
   const date = new Date(sale.date);
   const receiptNo = sale.id.slice(-6).toUpperCase();
+  // Absolute URL: the print frame is about:blank and has no base URL of its own.
+  const logoUrl = `${window.location.origin}/logo-print.png`;
 
   const row = (left: string, right: string, cls = "") =>
     `<div class="row ${cls}"><span>${left}</span><span>${right}</span></div>`;
@@ -4143,10 +4340,12 @@ function buildReceiptHtml(sale: Sale): string {
   .name { overflow-wrap: anywhere; }
   .total { font-size: 14px; margin-top: 2px; }
   .feed { height: 8mm; }
+  .logo { display: block; width: 18mm; height: auto; margin: 0 auto 2mm; }
 </style>
 </head>
 <body>
   <div class="receipt">
+    <div class="center"><img class="logo" src="${logoUrl}" alt="" /></div>
     <div class="center shop">BROTHERS PHARMACY</div>
     <div class="center">Ph: ${escapeHtml(RECEIPT_CONTACT)}</div>
     <div class="center muted">Sales receipt</div>
@@ -4173,6 +4372,25 @@ function buildReceiptHtml(sale: Sale): string {
 </html>`;
 }
 
+/** Resolves once every image in the document has loaded (or failed), so the
+ *  logo is never missing from a printed slip. Gives up after 3 s. */
+function whenImagesLoaded(doc: Document): Promise<void> {
+  const pending = Array.from(doc.images).filter((img) => !img.complete);
+  const loaded = Promise.all(
+    pending.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          img.addEventListener("load", () => resolve(), { once: true });
+          img.addEventListener("error", () => resolve(), { once: true });
+        }),
+    ),
+  );
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 3000));
+  return Promise.race([loaded.then(() => undefined), timeout]).then(
+    () => new Promise((resolve) => setTimeout(resolve, 100)),
+  );
+}
+
 /** Prints the receipt through a hidden iframe so it works inside the installed
  *  app (where pop-ups are blocked). iOS prints iframes unreliably, so it gets a
  *  new window instead. */
@@ -4187,10 +4405,10 @@ function printReceipt(sale: Sale) {
     win.document.write(html);
     win.document.close();
     win.onafterprint = () => win.close();
-    setTimeout(() => {
+    whenImagesLoaded(win.document).then(() => {
       win.focus();
       win.print();
-    }, 250);
+    });
     return;
   }
 
@@ -4210,12 +4428,12 @@ function printReceipt(sale: Sale) {
   doc.close();
   const cleanup = () => setTimeout(() => frame.remove(), 500);
   win.onafterprint = cleanup;
-  setTimeout(() => {
+  whenImagesLoaded(doc).then(() => {
     win.focus();
     win.print();
     // Some browsers never fire afterprint; don't leave the frame behind.
     setTimeout(cleanup, 60_000);
-  }, 150);
+  });
 }
 
 function Field({

@@ -9,7 +9,7 @@
  *   own offline cache in IndexedDB and queues writes until the network returns.
  */
 
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL_CACHE = `brx-shell-${VERSION}`;
 const STATIC_CACHE = `brx-static-${VERSION}`;
 const RUNTIME_CACHE = `brx-runtime-${VERSION}`;
@@ -21,7 +21,9 @@ const SHELL_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
-  "/icons/icon.svg",
+  "/favicon.ico",
+  "/logo.png",
+  "/logo-print.png",
 ];
 
 /** Pull every /_next/static asset referenced by the HTML so the app boots
