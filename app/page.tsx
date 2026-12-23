@@ -3733,184 +3733,91 @@ export default function OkPharmacyApp(): React.ReactElement {
                         {RECEIPT_CONTACT}
                       </div>
                       <div
-                        className="text-xs"
-                        style={{ color: palette.inkSoft }}
-                      >
-                        Sales receipt
-                      </div>
-                      <div
                         className="h-px my-3"
                         style={{ backgroundColor: palette.line }}
                       />
                     </div>
 
-                    <table className="w-full text-sm mb-3">
-                      <tbody>
-                        <tr>
-                          <td
-                            className="py-1 text-left font-mono text-xs"
-                            style={{ color: palette.inkSoft }}
-                          >
-                            Date
-                          </td>
-                          <td className="py-1 text-right font-mono">
-                            {new Date(lastSale.date).toLocaleDateString()}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td
-                            className="py-1 text-left font-mono text-xs"
-                            style={{ color: palette.inkSoft }}
-                          >
-                            Time
-                          </td>
-                          <td className="py-1 text-right font-mono">
-                            {new Date(lastSale.date).toLocaleTimeString()}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td
-                            className="py-1 text-left font-mono text-xs"
-                            style={{ color: palette.inkSoft }}
-                          >
-                            Customer
-                          </td>
-                          <td className="py-1 text-right font-mono">
-                            {lastSale.customerName}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-
-                    {/* Items Table */}
-                    <div
-                      className="h-px my-2"
-                      style={{ backgroundColor: palette.line }}
-                    />
-                    <table className="w-full text-sm mb-3">
-                      <thead>
-                        <tr
-                          className="text-left text-xs font-semibold"
-                          style={{ color: palette.inkSoft }}
-                        >
-                          <th className="pb-1 pr-2 w-6">#</th>
-                          <th className="pb-1 pr-2">Item</th>
-                          <th className="pb-1 pr-2">Qty</th>
-                          <th className="pb-1 pr-2">Price</th>
-                          <th className="pb-1 text-right">Total</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(lastSale.items && lastSale.items.length > 0
-                          ? lastSale.items
-                          : [
-                              {
-                                medicineName: lastSale.medicineName,
-                                quantity: lastSale.quantitySold,
-                                unitPrice: lastSale.unitPrice,
-                                totalPrice: lastSale.totalPrice,
-                              } as CartItem,
-                            ]
-                        ).map((item, idx) => (
-                          <tr key={idx}>
-                            <td
-                              className="py-1 pr-2 text-left font-mono align-top"
-                              style={{ color: palette.inkSoft }}
-                            >
-                              {idx + 1}
-                            </td>
-                            <td
-                              className="py-1 pr-2 text-left text-xs"
-                              style={{ color: palette.inkSoft }}
-                            >
-                              <div
-                                className="font-semibold"
-                                style={{ color: theme.ink }}
-                              >
-                                {item.medicineName}
-                              </div>
-                              {item.discountAmount && item.discountAmount > 0 ? (
-                                <div
-                                  className="text-[10px] font-mono"
-                                  style={{ color: palette.red }}
-                                >
-                                  Disc: {item.discount}
-                                  {item.discountType === "amount" ? "Rs" : "%"}{" "}
-                                  (-Rs{item.discountAmount.toFixed(2)})
-                                </div>
-                              ) : null}
-                            </td>
-                            <td className="py-1 pr-2 font-mono">
-                              {item.quantity}
-                            </td>
-                            <td className="py-1 pr-2 font-mono">
-                              Rs{item.unitPrice.toFixed(2)}
-                            </td>
-                            <td className="py-1 text-right font-mono">
-                              Rs{item.totalPrice.toFixed(2)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-
-                    <div
-                      className="h-px my-2"
-                      style={{ backgroundColor: palette.line }}
-                    />
                     {(() => {
-                      const receiptItems =
-                        lastSale.items && lastSale.items.length > 0
-                          ? lastSale.items
-                          : [
-                              {
-                                medicineName: lastSale.medicineName,
-                                quantity: lastSale.quantitySold,
-                                unitPrice: lastSale.unitPrice,
-                                totalPrice: lastSale.totalPrice,
-                              } as CartItem,
-                            ];
-                      const receiptGrossSubtotal = receiptItems.reduce(
-                        (sum, item) => sum + item.quantity * item.unitPrice,
-                        0,
-                      );
-                      const receiptDiscountAmount =
-                        lastSale.discountAmount && lastSale.discountAmount > 0
-                          ? lastSale.discountAmount
-                          : receiptItems.reduce(
-                              (sum, item) => sum + (item.discountAmount || 0),
-                              0,
-                            );
-                      const receiptGrandTotal =
-                        lastSale.totalPrice ??
-                        Math.max(receiptGrossSubtotal - receiptDiscountAmount, 0);
-
+                      const r = receiptLines(lastSale);
+                      const d = new Date(lastSale.date);
+                      const fields: [string, string][] = [
+                        ["Customer", lastSale.customerName || "Walk-in Customer"],
+                        ["Invoice No.", r.invoiceNo],
+                        ["Invoice Date", d.toLocaleDateString("en-GB")],
+                        [
+                          "Time",
+                          d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                        ],
+                      ];
+                      const fmt = (n: number) => n.toFixed(2);
                       return (
                         <>
-                          <div className="flex justify-between items-center mb-2">
-                            <span
-                              className="font-mono text-xs"
-                              style={{ color: palette.inkSoft }}
-                            >
-                              Subtotal
-                            </span>
-                            <span className="font-mono">
-                              Rs{receiptGrossSubtotal.toFixed(2)}
-                            </span>
+                          <div className="mb-2 space-y-0.5 text-left font-mono text-xs">
+                            {fields.map(([label, value]) => (
+                              <div key={label} className="flex gap-1">
+                                <span className="w-24 shrink-0" style={{ color: palette.inkSoft }}>
+                                  {label}
+                                </span>
+                                <span style={{ color: palette.inkSoft }}>:</span>
+                                <span className="min-w-0 break-words font-semibold" style={{ color: theme.ink }}>
+                                  {value}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                          {receiptDiscountAmount > 0 && (
-                            <div className="flex justify-between items-center mb-2">
-                              <span
-                                className="font-mono text-xs"
-                                style={{ color: palette.red }}
+                          <div className="my-2 border-t-4 border-double" style={{ borderColor: palette.ink }} />
+                          <table className="mb-2 w-full table-fixed font-mono text-xs">
+                            <colgroup>
+                              <col className="w-8" />
+                              <col />
+                              <col className="w-14" />
+                              <col className="w-10" />
+                              <col className="w-16" />
+                            </colgroup>
+                            <thead>
+                              <tr
+                                className="border-b border-dashed text-[11px] font-semibold"
+                                style={{ color: palette.inkSoft, borderColor: palette.line }}
                               >
+                                <th className="pb-1 text-left">Qty</th>
+                                <th className="pb-1 text-left">Product Name</th>
+                                <th className="pb-1 text-right">Price</th>
+                                <th className="pb-1 text-right">Dis%</th>
+                                <th className="pb-1 text-right">Amount</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {r.lines.map((l, idx) => (
+                                <tr key={idx} className="align-top" style={{ color: theme.ink }}>
+                                  <td className="py-1 text-left">{l.qty}</td>
+                                  <td className="break-words py-1 pr-1 text-left font-semibold">{l.name}</td>
+                                  <td className="py-1 text-right">{fmt(l.price)}</td>
+                                  <td
+                                    className="py-1 text-right"
+                                    style={{ color: l.discPct > 0 ? palette.red : undefined }}
+                                  >
+                                    {fmt(l.discPct)}
+                                  </td>
+                                  <td className="py-1 text-right">{fmt(l.amount)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <div className="my-2 border-t-2" style={{ borderColor: palette.ink }} />
+                          <div className="flex justify-between items-center mb-2">
+                            <span className="font-mono text-xs" style={{ color: palette.inkSoft }}>
+                              Gross Amount
+                            </span>
+                            <span className="font-mono">Rs{fmt(r.gross)}</span>
+                          </div>
+                          {r.discount > 0 && (
+                            <div className="flex justify-between items-center mb-2">
+                              <span className="font-mono text-xs" style={{ color: palette.red }}>
                                 Discount
                               </span>
-                              <span
-                                className="font-mono"
-                                style={{ color: palette.red }}
-                              >
-                                -Rs{receiptDiscountAmount.toFixed(2)}
+                              <span className="font-mono" style={{ color: palette.red }}>
+                                -Rs{fmt(r.discount)}
                               </span>
                             </div>
                           )}
@@ -3918,12 +3825,9 @@ export default function OkPharmacyApp(): React.ReactElement {
                             className="flex justify-between items-center mb-3 pt-1 border-t border-dashed"
                             style={{ borderColor: palette.line }}
                           >
-                            <span className="font-bold font-space">Total</span>
-                            <span
-                              className="font-bold font-space text-xl"
-                              style={{ color: palette.mintDeep }}
-                            >
-                              Rs{receiptGrandTotal.toFixed(2)}
+                            <span className="font-bold font-space">Net Total</span>
+                            <span className="font-bold font-space text-xl" style={{ color: palette.mintDeep }}>
+                              Rs{fmt(r.total)}
                             </span>
                           </div>
                         </>
@@ -4346,8 +4250,20 @@ function escapeHtml(value: unknown): string {
 const money = (n: number) =>
   (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
-  const spec = PAPER[paper];
+type ReceiptLine = {
+  name: string;
+  qty: number;
+  price: number;
+  /** Effective discount on this line, as a percent of qty x price. */
+  discPct: number;
+  /** Line amount after the line's own discount. */
+  amount: number;
+};
+
+/** Normalises a sale (multi-item or legacy single-item) into slip lines and
+ *  totals. Amount is net of the item's discount; a legacy bill-level discount
+ *  shows only in the totals. */
+function receiptLines(sale: Sale) {
   const items: CartItem[] =
     sale.items && sale.items.length > 0
       ? sale.items
@@ -4361,58 +4277,75 @@ function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
             totalPrice: sale.totalPrice,
           },
         ];
-  const gross = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const lines: ReceiptLine[] = items.map((item) => {
+    const qty = Number(item.quantity) || 0;
+    const price = Number(item.unitPrice) || 0;
+    const gross = qty * price;
+    const discAmt = Number(item.discountAmount) || 0;
+    const discPct =
+      discAmt > 0
+        ? item.discountType === "amount"
+          ? gross > 0
+            ? (discAmt / gross) * 100
+            : 0
+          : Number(item.discount) || 0
+        : 0;
+    const amount = Number.isFinite(item.totalPrice) ? item.totalPrice : Math.max(gross - discAmt, 0);
+    return { name: item.medicineName, qty, price, discPct, amount };
+  });
+  const gross = lines.reduce((sum, l) => sum + l.qty * l.price, 0);
   const discount =
     sale.discountAmount && sale.discountAmount > 0
       ? sale.discountAmount
       : items.reduce((sum, i) => sum + (i.discountAmount || 0), 0);
   const total = sale.totalPrice ?? Math.max(gross - discount, 0);
-  const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
+  const totalQty = lines.reduce((sum, l) => sum + l.qty, 0);
+  const invoiceNo = sale.id.slice(-6).toUpperCase();
+  return { lines, gross, discount, total, totalQty, invoiceNo };
+}
+
+function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
+  const spec = PAPER[paper];
+  const { lines, gross, discount, total, totalQty, invoiceNo } = receiptLines(sale);
   const date = new Date(sale.date);
-  const receiptNo = sale.id.slice(-6).toUpperCase();
   // Absolute URL: the print frame is about:blank and has no base URL of its own.
   const logoUrl = `${window.location.origin}/logo-print.png`;
 
   const row = (left: string, right: string, cls = "") =>
     `<div class="row ${cls}"><span>${left}</span><span>${right}</span></div>`;
+  const field = (label: string, value: string) =>
+    `<div class="field"><span class="lbl">${label}</span><span class="sep">:</span><span class="val">${value}</span></div>`;
 
-  const discLabel = (item: CartItem) =>
-    `Disc ${escapeHtml(item.discount)}${item.discountType === "amount" ? " Rs" : "%"}`;
-  const hasDisc = (item: CartItem) => Boolean(item.discountAmount && item.discountAmount > 0);
-
-  const lines =
+  // 58 mm (~26 chars) is too narrow for five columns in one line, so each item
+  // takes two: Qty + Product Name, then Price / Dis% / Amount under it.
+  // 80 mm fits all five on one line; long names wrap inside their column.
+  const table =
     paper === 58
-      ? items
-          .map((item, i) => {
-            const disc = hasDisc(item)
-              ? row(`<span class="indent">${discLabel(item)}</span>`, `-${money(item.discountAmount || 0)}`)
-              : "";
-            return `<div class="item">
-        <div class="name"><span class="sn">${i + 1}.</span><span>${escapeHtml(item.medicineName)}</span></div>
-        ${row(`<span class="indent">${item.quantity} x ${money(item.unitPrice)}</span>`, money(item.quantity * item.unitPrice))}
-        ${disc}
-      </div>`;
-          })
-          .join("")
-      : `<table class="items">
-        <colgroup><col class="c-sn" /><col /><col class="c-qty" /><col class="c-rate" /><col class="c-amt" /></colgroup>
-        <thead><tr><th>#</th><th class="l">Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
-        <tbody>${items
+      ? `<table class="items">
+        <colgroup><col class="c-qty" /><col /><col class="c-dis" /><col class="c-amt" /></colgroup>
+        <thead>
+          <tr><th class="l">Qty</th><th class="l" colspan="3">Product Name</th></tr>
+          <tr class="sub"><th></th><th>Price</th><th>Dis%</th><th>Amount</th></tr>
+        </thead>
+        <tbody>${lines
           .map(
-            (item, i) => `<tr class="it">
-            <td>${i + 1}</td>
-            <td class="l name80" colspan="4">${escapeHtml(item.medicineName)}</td>
-          </tr>
-          <tr class="nums">
-            <td></td><td></td>
-            <td>${item.quantity}</td>
-            <td>${money(item.unitPrice)}</td>
-            <td>${money(item.quantity * item.unitPrice)}</td>
-          </tr>${
-            hasDisc(item)
-              ? `<tr class="disc"><td></td><td class="l" colspan="3">${discLabel(item)}</td><td>-${money(item.discountAmount || 0)}</td></tr>`
-              : ""
-          }`,
+            (l) => `<tr class="it"><td class="l">${l.qty}</td><td class="l" colspan="3">${escapeHtml(l.name)}</td></tr>
+          <tr class="nums"><td></td><td>${money(l.price)}</td><td>${money(l.discPct)}</td><td>${money(l.amount)}</td></tr>`,
+          )
+          .join("")}</tbody>
+      </table>`
+      : `<table class="items">
+        <colgroup><col class="c-qty" /><col /><col class="c-price" /><col class="c-dis" /><col class="c-amt" /></colgroup>
+        <thead><tr><th class="l">Qty</th><th class="l">Product Name</th><th>Price</th><th>Dis%</th><th>Amount</th></tr></thead>
+        <tbody>${lines
+          .map(
+            (l) => `<tr class="it">
+            <td class="l">${l.qty}</td>
+            <td class="l">${escapeHtml(l.name)}</td>
+            <td>${money(l.price)}</td>
+            <td>${money(l.discPct)}</td>
+            <td>${money(l.amount)}</td>
+          </tr>`,
           )
           .join("")}</tbody>
       </table>`;
@@ -4421,7 +4354,7 @@ function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Receipt ${escapeHtml(receiptNo)}</title>
+<title>Invoice ${escapeHtml(invoiceNo)}</title>
 <style>
   @page { size: ${paper}mm auto; margin: 0; }
   * { box-sizing: border-box; }
@@ -4442,28 +4375,30 @@ function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
   .muted { font-size: ${spec.small}px; }
   .rule { border-top: 1px dashed #000; margin: 5px 0; }
   .rule.solid { border-top-style: solid; }
+  .rule.thick { border-top: 2px solid #000; }
+  .rule.double { border-top: 4px double #000; }
   .row { display: flex; justify-content: space-between; gap: 6px; }
   .row span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .row span:last-child { white-space: nowrap; text-align: right; }
-  .item { margin-bottom: 3px; }
-  .name { display: flex; gap: 4px; overflow-wrap: anywhere; }
-  .sn { flex-shrink: 0; min-width: 2.2ch; }
-  .indent { padding-left: 2.6ch; }
+  .field { display: flex; gap: 4px; }
+  .field .lbl { flex-shrink: 0; width: ${paper === 58 ? "9ch" : "13ch"}; white-space: nowrap; }
+  .field .sep { flex-shrink: 0; }
+  .field .val { min-width: 0; overflow-wrap: anywhere; }
   .total { font-size: ${spec.total}px; margin-top: 2px; }
   .feed { height: 8mm; }
   .logo { display: block; width: ${spec.logoMm}mm; height: auto; margin: 0 auto 2mm; }
-  table.items { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  table.items th, table.items td { padding: 1px 0 1px 4px; text-align: right; vertical-align: top; overflow-wrap: break-word; }
-  table.items th:first-child, table.items td:first-child { padding-left: 0; text-align: left; }
+  table.items { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: ${spec.small}px; }
+  table.items th, table.items td { padding: 1px 0 1px 3px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
+  table.items th:first-child, table.items td:first-child { padding-left: 0; }
   table.items .l { text-align: left; }
-  table.items thead th { border-bottom: 1px dashed #000; padding-bottom: 4px; white-space: nowrap; overflow: visible; }
-  table.items tr.it td { padding-top: 5px; }
-  table.items .name80 { padding-left: 0; }
-  table.items tr.disc td { padding-top: 0; font-size: ${spec.small}px; }
-  .c-sn { width: 3.5ch; }
-  .c-qty { width: 5ch; }
-  .c-rate { width: 11ch; }
-  .c-amt { width: 12ch; }
+  table.items thead th { white-space: nowrap; overflow: visible; }
+  table.items thead tr:last-child th { border-bottom: 1px dashed #000; padding-bottom: 3px; }
+  table.items tbody tr.it td { padding-top: 4px; }
+  table.items tbody tr.nums td { padding-top: 0; }
+  .c-qty { width: ${paper === 58 ? "3.5ch" : "4ch"}; }
+  .c-price { width: 8.5ch; }
+  .c-dis { width: 6.5ch; }
+  .c-amt { width: 9.5ch; }
 </style>
 </head>
 <body>
@@ -4471,21 +4406,20 @@ function buildReceiptHtml(sale: Sale, paper: PaperSize = 58): string {
     <div class="center"><img class="logo" src="${logoUrl}" alt="" /></div>
     <div class="center shop">BROTHERS PHARMACY</div>
     <div class="center">Ph: ${escapeHtml(RECEIPT_CONTACT)}</div>
-    <div class="center muted">Sales receipt</div>
-    <div class="rule"></div>
-    ${row("Receipt", `#${escapeHtml(receiptNo)}`)}
-    ${row("Date", date.toLocaleDateString("en-GB"))}
-    ${row("Time", date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}
-    ${row("Customer", escapeHtml(sale.customerName || "Walk-in Customer"))}
-    <div class="rule"></div>
-    ${lines}
-    <div class="rule"></div>
-    ${row("Subtotal", money(gross))}
+    <div class="rule thick"></div>
+    ${field("Customer", escapeHtml(sale.customerName || "Walk-in Customer"))}
+    ${field(paper === 58 ? "Inv No." : "Invoice No.", escapeHtml(invoiceNo))}
+    ${field(paper === 58 ? "Inv Date" : "Invoice Date", date.toLocaleDateString("en-GB"))}
+    ${field("Time", date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))}
+    <div class="rule double"></div>
+    ${table}
+    <div class="rule thick"></div>
+    ${row("Gross Amount", money(gross))}
     ${discount > 0 ? row("Discount", `-${money(discount)}`) : ""}
     <div class="rule solid"></div>
-    ${row("TOTAL Rs", money(total), "total")}
+    ${row("NET TOTAL Rs", money(total), "total")}
     <div class="rule"></div>
-    ${row(`Items: ${items.length}`, `Qty: ${totalQty}`, "muted")}
+    ${row(`Items: ${lines.length}`, `Qty: ${totalQty}`, "muted")}
     <div class="rule"></div>
     <div class="center">Thank you for your purchase!</div>
     <div class="center muted">Get well soon</div>
