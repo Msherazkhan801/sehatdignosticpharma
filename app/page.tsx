@@ -179,6 +179,12 @@ function effectiveCost(purchasePrice: number, buyingDiscount: number): number {
   return Math.max((Number(purchasePrice) || 0) * (1 - discount / 100), 0);
 }
 
+/** Typed sale price rounded to paisa, or null when it is empty or not above 0. */
+function parseTypedPrice(value: string): number | null {
+  const price = Math.round(Number(value) * 100) / 100;
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
 /** Calculate line item gross, discount amount, and net total price. */
 function calculateItemTotals(
   quantity: number,
@@ -502,6 +508,8 @@ export default function OkPharmacyApp(): React.ReactElement {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [cartMedicineId, setCartMedicineId] = useState<string>("");
   const [cartQuantity, setCartQuantity] = useState<string>("1");
+  // Typed sale price; empty means "use the inventory selling price".
+  const [cartPrice, setCartPrice] = useState<string>("");
   const [cartCustomerName, setCartCustomerName] = useState<string>("");
   const [cartError, setCartError] = useState<string>("");
   // Searchable medicine dropdown state for the cart
@@ -1054,7 +1062,7 @@ export default function OkPharmacyApp(): React.ReactElement {
           const currentItem = prev[existingIdx];
           const { discountAmount, totalPrice } = calculateItemTotals(
             nextQty,
-            medicine.sellingPrice,
+            currentItem.unitPrice,
             currentItem.discount || 0,
             currentItem.discountType || "percent",
           );
@@ -1151,6 +1159,12 @@ export default function OkPharmacyApp(): React.ReactElement {
       return;
     }
 
+    const typedPrice = parseTypedPrice(cartPrice);
+    if (cartPrice.trim() !== "" && typedPrice === null) {
+      setCartError("Enter a valid price, or leave it empty.");
+      return;
+    }
+
     const disc = Number(itemDiscount) || 0;
     const discType = itemDiscountType;
 
@@ -1171,9 +1185,10 @@ export default function OkPharmacyApp(): React.ReactElement {
       const effectiveDisc = disc > 0 ? disc : (existing.discount || 0);
       const effectiveDiscType =
         disc > 0 ? discType : (existing.discountType || "percent");
+      const unitPrice = typedPrice ?? existing.unitPrice;
       const { discountAmount, totalPrice } = calculateItemTotals(
         newQty,
-        medicine.sellingPrice,
+        unitPrice,
         effectiveDisc,
         effectiveDiscType,
       );
@@ -1182,6 +1197,7 @@ export default function OkPharmacyApp(): React.ReactElement {
       updated[existingIndex] = {
         ...existing,
         quantity: newQty,
+        unitPrice,
         discount: effectiveDisc > 0 ? effectiveDisc : undefined,
         discountType: effectiveDisc > 0 ? effectiveDiscType : undefined,
         discountAmount,
@@ -1190,9 +1206,10 @@ export default function OkPharmacyApp(): React.ReactElement {
       setCartItems(updated);
     } else {
       // Add new item with item discount
+      const unitPrice = typedPrice ?? medicine.sellingPrice;
       const { discountAmount, totalPrice } = calculateItemTotals(
         qty,
-        medicine.sellingPrice,
+        unitPrice,
         disc,
         discType,
       );
@@ -1201,7 +1218,7 @@ export default function OkPharmacyApp(): React.ReactElement {
         medicineName: medicine.name,
         batchNo: medicine.batchNo,
         quantity: qty,
-        unitPrice: medicine.sellingPrice,
+        unitPrice,
         discount: disc > 0 ? disc : undefined,
         discountType: disc > 0 ? discType : undefined,
         discountAmount,
@@ -1212,7 +1229,27 @@ export default function OkPharmacyApp(): React.ReactElement {
 
     setCartMedicineId("");
     setCartQuantity("1");
+    setCartPrice("");
     setItemDiscount("");
+  }
+
+  /** Set a cart line's price; an empty or invalid value restores the inventory price. */
+  function handleUpdateCartItemPrice(medicineId: string, value: string) {
+    const med = medicines.find((m) => m.id === medicineId);
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.medicineId !== medicineId) return item;
+        const unitPrice =
+          parseTypedPrice(value) ?? med?.sellingPrice ?? item.unitPrice;
+        const { discountAmount, totalPrice } = calculateItemTotals(
+          item.quantity,
+          unitPrice,
+          item.discount || 0,
+          item.discountType || "percent",
+        );
+        return { ...item, unitPrice, discountAmount, totalPrice };
+      }),
+    );
   }
 
   function handleUpdateCartItemDiscount(
@@ -2632,7 +2669,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                     }}
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-5">
+                      <div className="sm:col-span-12">
                         <label
                           className="text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
@@ -2730,6 +2767,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                                         type="button"
                                         onClick={() => {
                                           setCartMedicineId(m.id);
+                                          setCartPrice("");
                                           setCartOpen(false);
                                           setCartSearch("");
                                         }}
@@ -2768,7 +2806,7 @@ export default function OkPharmacyApp(): React.ReactElement {
                           )}
                         </div>
                       </div>
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
                         <label
                           className="text-xs font-semibold"
                           style={{ color: palette.inkSoft }}
@@ -2788,7 +2826,40 @@ export default function OkPharmacyApp(): React.ReactElement {
                           }}
                         />
                       </div>
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
+                        <label
+                          htmlFor="cart-price"
+                          className="text-xs font-semibold"
+                          style={{ color: palette.inkSoft }}
+                        >
+                          Price (Rs)
+                        </label>
+                        <input
+                          id="cart-price"
+                          type="number"
+                          min="0"
+                          step="any"
+                          placeholder={
+                            (
+                              cartItems.find(
+                                (i) => i.medicineId === cartMedicineId,
+                              )?.unitPrice ??
+                              medicines.find((m) => m.id === cartMedicineId)
+                                ?.sellingPrice ??
+                              0
+                            ).toFixed(2)
+                          }
+                          value={cartPrice}
+                          onChange={(e) => setCartPrice(e.target.value)}
+                          className="w-full mt-1 px-3 py-2 rounded-lg text-sm outline-none font-mono"
+                          style={{
+                            backgroundColor: theme.bg,
+                            border: `1px solid ${theme.line}`,
+                            color: theme.ink,
+                          }}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
                         <div className="flex items-center justify-between">
                           <label
                             className="text-xs font-semibold"
@@ -2864,10 +2935,17 @@ export default function OkPharmacyApp(): React.ReactElement {
                         if (!med) return null;
                         const qty = Number(cartQuantity) || 1;
                         const disc = Number(itemDiscount) || 0;
+                        const inCart = cartItems.find(
+                          (i) => i.medicineId === med.id,
+                        );
+                        const unitPrice =
+                          parseTypedPrice(cartPrice) ??
+                          inCart?.unitPrice ??
+                          med.sellingPrice;
                         const { discountAmount, totalPrice } =
                           calculateItemTotals(
                             qty,
-                            med.sellingPrice,
+                            unitPrice,
                             disc,
                             itemDiscountType,
                           );
@@ -2882,13 +2960,13 @@ export default function OkPharmacyApp(): React.ReactElement {
                                 med.purchasePrice,
                                 med.buyingDiscount,
                               ).toFixed(2)}{" "}
-                              &middot; Price: Rs{med.sellingPrice.toFixed(2)} / unit &middot; Available: {med.quantity}
+                              &middot; Price: Rs{unitPrice.toFixed(2)} / unit &middot; Available: {med.quantity}
                             </span>
                             <span className="font-mono">
                               {discountAmount > 0 ? (
                                 <span>
                                   <span className="line-through mr-1 opacity-70">
-                                    Rs{(qty * med.sellingPrice).toFixed(2)}
+                                    Rs{(qty * unitPrice).toFixed(2)}
                                   </span>
                                   <span
                                     className="font-semibold"
@@ -3021,6 +3099,48 @@ export default function OkPharmacyApp(): React.ReactElement {
                                 >
                                   +
                                 </button>
+                              </div>
+
+                              {/* Per-item price: saved on blur or Enter; empty restores inventory price */}
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="text-xs font-semibold"
+                                  style={{ color: theme.inkSoft }}
+                                >
+                                  Price:
+                                </span>
+                                <input
+                                  key={item.unitPrice}
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label={`Price for ${item.medicineName}`}
+                                  defaultValue={item.unitPrice}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") e.currentTarget.blur();
+                                  }}
+                                  onBlur={(e) => {
+                                    const value = e.target.value;
+                                    if (parseTypedPrice(value) === null) {
+                                      const med = medicines.find(
+                                        (m) => m.id === item.medicineId,
+                                      );
+                                      e.target.value = String(
+                                        med?.sellingPrice ?? item.unitPrice,
+                                      );
+                                    }
+                                    handleUpdateCartItemPrice(
+                                      item.medicineId,
+                                      value,
+                                    );
+                                  }}
+                                  className="w-16 px-1.5 py-0.5 text-xs font-mono text-right rounded outline-none"
+                                  style={{
+                                    backgroundColor: "var(--surface)",
+                                    border: `1px solid ${theme.line}`,
+                                    color: theme.ink,
+                                  }}
+                                />
                               </div>
 
                               {/* Per-Item Discount */}
