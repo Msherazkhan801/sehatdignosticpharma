@@ -2877,7 +2877,12 @@ export default function OkPharmacyApp(): React.ReactElement {
                             style={{ color: palette.inkSoft }}
                           >
                             <span>
-                              Price: Rs{med.sellingPrice.toFixed(2)} / unit &middot; Available: {med.quantity}
+                              Buy: Rs
+                              {effectiveCost(
+                                med.purchasePrice,
+                                med.buyingDiscount,
+                              ).toFixed(2)}{" "}
+                              &middot; Price: Rs{med.sellingPrice.toFixed(2)} / unit &middot; Available: {med.quantity}
                             </span>
                             <span className="font-mono">
                               {discountAmount > 0 ? (
